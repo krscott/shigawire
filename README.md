@@ -7,7 +7,7 @@ With Nix flakes enabled, run these commands from the repository root.
 
 ```sh
 nix run                 # Show help
-nix run -- --version    # Print the package version
+nix run . -- --version  # Print the package version
 nix build               # Build ./result/bin/shigawire
 ```
 

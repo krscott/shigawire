@@ -1,4 +1,4 @@
-name: Nix flake
+name: Shigawire
 
 on:
   push:
@@ -16,14 +16,8 @@ jobs:
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Check
+      - name: Check formatting, lint, test and build the package
         run: nix develop -c just check
 
-      - name: Test
-        run: nix develop -c just test
-
-      - name: Build
-        run: nix build -L
-
-      - name: Run
+      - name: Run the default CLI
         run: nix run -L

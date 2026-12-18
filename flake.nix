@@ -31,10 +31,14 @@
           default = package;
         };
 
-        devShells.default = pkgs.mkShell {
-          inputsFrom = [ package ];
+        checks.default = package;
 
+        devShells.default = pkgs.mkShell {
           packages = with pkgs; [
+            cargo
+            rustc
+            rustfmt
+            clippy
             just
             nixfmt
             shfmt

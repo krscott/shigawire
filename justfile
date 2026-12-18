@@ -36,7 +36,7 @@ _format mode *files:
     fi
 
     for file in "${files[@]}"; do
-        if [ ! -f "$file" ]; then
+        if [[ ! -f "$file" || -L "$file" ]]; then
             continue
         fi
 

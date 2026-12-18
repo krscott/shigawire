@@ -1,4 +1,5 @@
 use std::env;
+use std::io::{self, Write};
 use std::process::ExitCode;
 
 const VERSION: &str = concat!("shigawire ", env!("CARGO_PKG_VERSION"));
@@ -24,11 +25,19 @@ fn main() -> ExitCode {
         return unexpected(extra);
     }
 
-    println!("{output}");
-    ExitCode::SUCCESS
+    match writeln!(io::stdout(), "{output}") {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            let _ = writeln!(io::stderr(), "error: cannot write output: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn unexpected(arg: std::ffi::OsString) -> ExitCode {
-    eprintln!("error: unexpected argument {arg:?}\nTry 'shigawire --help' for usage.");
+    let _ = writeln!(
+        io::stderr(),
+        "error: unexpected argument {arg:?}\nTry 'shigawire --help' for usage."
+    );
     ExitCode::from(2)
 }

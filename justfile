@@ -47,7 +47,7 @@ _format mode *files:
                 if [[ "$mode" == check ]]; then
                     rustfmt_args+=(--check)
                 fi
-                rustfmt "${rustfmt_args[@]}" "$file"
+                rustfmt "${rustfmt_args[@]}" -- "$file"
             ;;
             justfile|Justfile|.justfile|*/justfile|*/Justfile|*/.justfile)
                 if [[ "$mode" == check ]]; then

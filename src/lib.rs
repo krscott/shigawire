@@ -2,6 +2,7 @@
 //! V1 rejects unknown fields and variants. Changes to visibility semantics
 //! require a new version so older readers fail closed.
 
+pub mod project;
 pub mod resolve;
 
 use std::collections::BTreeSet;
@@ -106,9 +107,10 @@ pub enum Author {
     AgentInference,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
+    #[default]
     Global,
     /// Caller-supplied canonical project identities, compared exactly.
     Projects(BTreeSet<String>),
@@ -153,13 +155,8 @@ impl TryFrom<Versioned> for Record {
                     if projects.is_empty() {
                         return Err("project scope requires at least one project");
                     }
-                    if projects
-                        .iter()
-                        .any(|p| p.is_empty() || p.trim() != p || p.contains(char::is_control))
-                    {
-                        return Err(
-                            "project identities cannot be empty, padded or contain control characters",
-                        );
+                    for project in projects {
+                        project::validate_identity(project)?;
                     }
                 }
                 supersedes.contains(&entry.id)

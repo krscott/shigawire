@@ -121,9 +121,6 @@ fn a_valueless_url_still_makes_origin_ambiguous() {
 fn missing_or_ambiguous_remotes_do_not_guess_a_project() {
     let tmp = tempdir().unwrap();
     let dir = tmp.path();
-    let recall = Recall::current(dir, None).unwrap();
-    assert!(recall.matches(&Scope::Global));
-    assert!(!recall.matches(&projects(["other"])));
     assert!(Recall::All.matches(&Scope::Global));
     assert!(Recall::All.matches(&projects(["other"])));
     assert_eq!(Scope::default(), Scope::Global);
@@ -136,6 +133,10 @@ fn missing_or_ambiguous_remotes_do_not_guess_a_project() {
 
     git(dir, &["init"]);
     assert_eq!(git_project(dir), None);
+    let recall = Recall::current(dir, None).unwrap();
+    assert_eq!(recall, Recall::Projects(Default::default()));
+    assert!(recall.matches(&Scope::Global));
+    assert!(!recall.matches(&projects(["other"])));
     git(
         dir,
         &["remote", "add", "team", "https://example.org/team/app"],

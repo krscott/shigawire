@@ -48,8 +48,9 @@ fn captures_are_independent_and_retries_keep_their_identity() {
     let first = remember("Prefer concise replies.").unwrap();
     let second = remember("Prefer concise replies.").unwrap();
     assert_ne!(first.entry().id, second.entry().id);
-    let wire = serde_json::to_string(&first).unwrap();
-    let retry: Record = serde_json::from_str(&wire).unwrap();
+    let wire = serde_json::to_value(&first).unwrap();
+    assert_eq!(wire["capture"]["authorization"], "autonomous");
+    let retry: Record = serde_json::from_value(wire).unwrap();
     assert_eq!(retry, first);
 }
 
@@ -65,7 +66,7 @@ fn reject_invalid_records_and_unknown_semantics() {
         ("/capture/authorization", json!("implicit")),
         ("/capture/sources", json!([{}])),
         ("/capture/sources", json!([{"model":" "} ])),
-        ("/operation", json!({"erase": {"memory": id}})),
+        ("/operation", json!({"erase": {"memory": records[4]["id"]}})),
         ("/operation", json!({"forget":{"memory":id}})),
         ("/operation", json!({"restore":{"forgets":[id]}})),
         ("/operation", json!({"restore":{"forgets":[]}})),

@@ -1,0 +1,315 @@
+[
+  {
+    "key": "d01",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000001",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000001", "captured_at_ms": 1700000000000, "authorization": "requested"},
+      "operation": {
+        "remember": {
+          "markdown": "Give visitors who cannot climb stairs the brass key for the freight lift.",
+          "author": "user",
+          "scope": "global"
+        }
+      }
+    }
+  },
+  {
+    "key": "d02",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000002",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000002", "captured_at_ms": 1700000001000, "authorization": "requested"},
+      "operation": {
+        "remember": {
+          "markdown": "Seat late arrivals in the rear balcony until intermission.",
+          "author": "user",
+          "scope": "global"
+        }
+      }
+    }
+  },
+  {
+    "key": "d03",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000003",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000003", "captured_at_ms": 1700000002000, "authorization": "requested"},
+      "operation": {
+        "remember": {
+          "markdown": "Keep the spare brass key for the costume trunk inside the sewing basket.",
+          "author": "user",
+          "scope": "global"
+        }
+      }
+    }
+  },
+  {
+    "key": "d04",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000004",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000004", "captured_at_ms": 1700000003000, "authorization": "requested"},
+      "operation": {
+        "remember": {
+          "markdown": "Muffle the thunder sheet with felt during quiet rehearsals.",
+          "author": "user",
+          "scope": "global"
+        }
+      }
+    }
+  },
+  {
+    "key": "d05",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000005",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000005", "captured_at_ms": 1700000004000, "authorization": "requested"},
+      "operation": {
+        "remember": {
+          "markdown": "To silence squeaky floorboards, rub graphite between the planks.",
+          "author": "user",
+          "scope": "global"
+        }
+      }
+    }
+  },
+  {
+    "key": "d06",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000006",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000006", "captured_at_ms": 1700000005000, "authorization": "requested"},
+      "operation": {
+        "remember": {
+          "markdown": "For a convincing downpour, roll dried peas inside a wooden drum.",
+          "author": "user",
+          "scope": "global"
+        }
+      }
+    }
+  },
+  {
+    "key": "d07",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000007",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000007", "captured_at_ms": 1700000006000, "authorization": "requested"},
+      "operation": {
+        "remember": {
+          "markdown": "If the lead loses a line, the prompter whispers from the orchestra pit.",
+          "author": "user",
+          "scope": "global"
+        }
+      }
+    }
+  },
+  {
+    "key": "d08",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000008",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000008", "captured_at_ms": 1700000007000, "authorization": "requested"},
+      "operation": {
+        "remember": {
+          "markdown": "The understudy takes over when the lead calls in sick.",
+          "author": "user",
+          "scope": "global"
+        }
+      }
+    }
+  },
+  {
+    "key": "d09",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000009",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000009", "captured_at_ms": 1700000008000, "authorization": "requested"},
+      "operation": {
+        "remember": {
+          "markdown": "The spare bulb for lantern LUX-417 is in the blue tin.",
+          "author": "user",
+          "scope": "global"
+        }
+      }
+    }
+  },
+  {
+    "key": "d10",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000010",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000010", "captured_at_ms": 1700000009000, "authorization": "requested"},
+      "operation": {
+        "remember": {
+          "markdown": "The spare bulb for lantern LUX-471 is in the green tin.",
+          "author": "user",
+          "scope": "global"
+        }
+      }
+    }
+  },
+  {
+    "key": "d11",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000011",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000011", "captured_at_ms": 1700000010000, "authorization": "requested"},
+      "operation": {
+        "remember": {
+          "markdown": "Cue Q-82B starts the mechanical moon.",
+          "author": "user",
+          "scope": "global"
+        }
+      }
+    }
+  },
+  {
+    "key": "d12",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000012",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000012", "captured_at_ms": 1700000011000, "authorization": "requested"},
+      "operation": {
+        "remember": {
+          "markdown": "Cue Q-82D lowers the painted clouds.",
+          "author": "user",
+          "scope": "global"
+        }
+      }
+    }
+  },
+  {
+    "key": "d13",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000013",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000013", "captured_at_ms": 1700000012000, "authorization": "requested"},
+      "operation": {
+        "remember": {
+          "markdown": "Leave returned props at the east hatch.",
+          "author": "user",
+          "scope": {
+            "projects": [
+              "example.org/stage/kestrel"
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "key": "d14",
+    "exclude": "other project",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000014",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000014", "captured_at_ms": 1700000013000, "authorization": "requested"},
+      "operation": {
+        "remember": {
+          "markdown": "Leave returned props at the west hatch.",
+          "author": "user",
+          "scope": {
+            "projects": [
+              "example.org/stage/finch"
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "key": "d15",
+    "exclude": "superseded",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000015",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000015", "captured_at_ms": 1700000014000, "authorization": "requested"},
+      "operation": {
+        "remember": {
+          "markdown": "Schedule the first dress rehearsal for Tuesday evening.",
+          "author": "user",
+          "scope": "global"
+        }
+      }
+    }
+  },
+  {
+    "key": "d16",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000016",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000016", "captured_at_ms": 1700000015000, "authorization": "requested"},
+      "operation": {
+        "remember": {
+          "markdown": "The first dress rehearsal is now on Thursday at noon.",
+          "author": "user",
+          "scope": "global",
+          "supersedes": [
+            "00000000-0000-4000-8000-000000000015"
+          ]
+        }
+      }
+    }
+  },
+  {
+    "key": "d17",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000017",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000017", "captured_at_ms": 1700000016000, "authorization": "requested"},
+      "operation": {
+        "remember": {
+          "markdown": "Deliver printed programs to the lobby desk.",
+          "author": "user",
+          "scope": "global"
+        }
+      }
+    }
+  },
+  {
+    "key": "d18",
+    "exclude": "forgotten",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000018",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000018", "captured_at_ms": 1700000017000, "authorization": "requested"},
+      "operation": {
+        "remember": {
+          "markdown": "Deliver printed programs to the ticket booth.",
+          "author": "user",
+          "scope": "global"
+        }
+      }
+    }
+  },
+  {
+    "key": "d19",
+    "exclude": "forget operation",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000019",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000019", "captured_at_ms": 1700000018000, "authorization": "requested"},
+      "operation": {
+        "forget": {
+          "memory": "00000000-0000-4000-8000-000000000018"
+        }
+      }
+    }
+  },
+  {
+    "key": "d20",
+    "record": {
+      "version": "v1",
+      "id": "00000000-0000-4000-8000-000000000020",
+      "capture": {"activity_id": "10000000-0000-4000-8000-000000000020", "captured_at_ms": 1700000019000, "authorization": "requested"},
+      "operation": {
+        "remember": {
+          "markdown": "Deliver ticket rolls to the lobby desk.",
+          "author": "user",
+          "scope": "global"
+        }
+      }
+    }
+  }
+]

@@ -11,6 +11,7 @@ run *args:
 
 test:
     cargo test --locked
+    cargo test --locked --example retrieval
 
 # Check proofs with the pinned Verus toolchain on x86_64 Linux.
 verify:

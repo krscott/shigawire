@@ -1,0 +1,15 @@
+{
+  "project": "example.org/stage/kestrel",
+  "queries": [
+    {"key": "q01", "text": "How does a wheelchair user get upstairs?", "expected": "d01"},
+    {"key": "q02", "text": "Where should I put people who missed the opening scene?", "expected": "d02"},
+    {"key": "q03", "text": "How can we stop the stage creaking underfoot?", "expected": "d05"},
+    {"key": "q04", "text": "How do we imitate the sound of heavy rain?", "expected": "d06"},
+    {"key": "q05", "text": "Who helps an actor remember forgotten dialogue?", "expected": "d07"},
+    {"key": "q06", "text": "Where is the replacement for LUX-471?", "expected": "d10"},
+    {"key": "q07", "text": "What happens on Q-82B?", "expected": "d11"},
+    {"key": "q08", "text": "Where do I leave returned props?", "expected": "d13"},
+    {"key": "q09", "text": "When is the first dress rehearsal?", "expected": "d16"},
+    {"key": "q10", "text": "Where do we deliver printed programs?", "expected": "d17"}
+  ]
+}

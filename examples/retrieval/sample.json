@@ -1,0 +1,11 @@
+[
+  {"query": "q01", "ranked": ["d01"]},
+  {"query": "q02", "ranked": ["d01", "d02"]},
+  {"query": "q03", "ranked": ["d04", "d06", "d05"]},
+  {"query": "q04", "ranked": ["d05", "d04", "d12", "d06"]},
+  {"query": "q05", "ranked": []},
+  {"query": "q06", "ranked": ["d10", "d09"]},
+  {"query": "q07", "ranked": ["d11"]},
+  {"query": "q08", "ranked": ["d13", "d14"]},
+  {"query": "q09", "ranked": ["d15", "d16"]}
+]

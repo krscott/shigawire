@@ -53,11 +53,11 @@ From the repository root, cache the optional
 model (Apache-2.0) before going offline.
 
 ```sh
-nix build .#embedding-model
-ls result/model.onnx result/tokenizer.json
+nix build .#embedding-model --out-link result-embedding-model
+ls result-embedding-model/model.onnx result-embedding-model/tokenizer.json
 ```
 
-Keep the result link to protect the files from Nix garbage collection.
+Keep `result-embedding-model` to protect the files from Nix garbage collection.
 The default build and the scorer above do not need the model.
 
 For local inference, use the same unprefixed text encoding for queries and

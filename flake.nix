@@ -29,6 +29,7 @@
         packages = {
           "shigawire" = package;
           default = package;
+          embedding-model = pkgs.callPackage ./embedding-model.nix { };
         }
         // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
           verus = pkgs.callPackage ./verification/verus.nix { };

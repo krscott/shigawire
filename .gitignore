@@ -3,3 +3,4 @@
 .vscode/
 /target/
 result
+/result-embedding-model

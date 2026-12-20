@@ -6,7 +6,7 @@ use std::{
     path::Path,
     process::{Child, Command, Stdio},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use base64::prelude::*;
@@ -27,7 +27,7 @@ impl Drop for Server {
     }
 }
 
-fn start(dir: &Path, admin: &str) -> (Server, String) {
+fn start(dir: &Path, admin: &str, agent: &Agent, auth: &str) -> (Server, String) {
     let couch = env::var("COUCHDB").expect("run in the couchdb development shell");
     let state = dir.display();
     let ini = dir.join("local.ini");
@@ -72,7 +72,8 @@ admin = {admin}
             .spawn()
             .unwrap(),
     );
-    for _ in 0..300 {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline {
         assert!(
             server.0.try_wait().unwrap().is_none(),
             "CouchDB exited during startup"
@@ -85,11 +86,20 @@ admin = {admin}
             && let Ok(port) = port.parse::<u16>()
             && port != 0
         {
-            return (server, format!("http://127.0.0.1:{port}"));
+            let url = format!("http://127.0.0.1:{port}");
+            // The listener starts before single-node setup creates _users.
+            if agent
+                .head(format!("{url}/_users"))
+                .header("Authorization", auth)
+                .call()
+                .is_ok_and(|r| r.status() == StatusCode::OK)
+            {
+                return (server, url);
+            }
         }
         thread::sleep(Duration::from_millis(50));
     }
-    panic!("CouchDB did not publish a loopback URI");
+    panic!("CouchDB did not make _users available on loopback");
 }
 
 #[test]
@@ -100,7 +110,6 @@ fn local_storage() {
         .tempdir()
         .unwrap();
     let admin = Uuid::new_v4().to_string();
-    let (_server, url) = start(dir.path(), &admin);
     let auth = format!("Basic {}", BASE64_STANDARD.encode(format!("admin:{admin}")));
     let agent: Agent = Agent::config_builder()
         .proxy(None)
@@ -108,6 +117,7 @@ fn local_storage() {
         .timeout_global(Some(Duration::from_secs(10)))
         .build()
         .into();
+    let (_server, url) = start(dir.path(), &admin, &agent, &auth);
     let put = |path: &str, value: Value| {
         let mut response = agent
             .put(format!("{url}/{path}"))

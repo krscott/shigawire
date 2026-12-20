@@ -1,7 +1,7 @@
 # Shigawire
 
 Shigawire is an offline-first personal knowledge base in early development.
-The CLI currently provides help and version information.
+The CLI saves Markdown to a local CouchDB database without waiting for indexing or replication.
 
 With Nix flakes enabled, run these commands from the repository root.
 
@@ -10,6 +10,35 @@ nix run                 # Show help
 nix run . -- --version  # Print the package version
 nix build               # Build ./result/bin/shigawire
 ```
+
+## Remember
+
+Use an existing local database and a database-scoped account. Set these
+environment variables, keeping the single-line password in a private runtime
+file outside the Nix store.
+
+```sh
+export SHIGAWIRE_DATABASE_URL=http://127.0.0.1:5984/memories
+export SHIGAWIRE_USERNAME=writer
+export SHIGAWIRE_PASSWORD_FILE="$XDG_RUNTIME_DIR/shigawire-password"
+
+shigawire remember 'Use **metric** units.'
+shigawire remember --project example.org/team/maps --author agent \
+  --authorization approved --source https://example.org/units --json < note.md
+```
+
+Omit the argument to pipe UTF-8 Markdown (up to 1 MiB) verbatim. Use stdin
+for private text and agent input. Arguments may appear in process listings
+and shell history. Scope defaults to global even inside a Git repository.
+Repeat `--project` for exact canonical project keys and `--source` for citations.
+See `shigawire remember --help` for optional session metadata.
+
+Success prints the saved ID or, with `--json`, an object containing `id` and
+`activity_id`. Pass that activity UUID to `--activity-id` to group distinct
+memories. Each invocation creates a fresh record ID. If an acknowledgement
+is lost, the CLI retries once with the identical record. If the outcome
+remains uncertain, check the document ID reported on stderr in local CouchDB
+before submitting again to avoid duplicates.
 
 ## Development
 

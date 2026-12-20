@@ -7,7 +7,8 @@ publish = false
 
 [dependencies]
 base64 = "0.23"
-clap = { version = "4", default-features = false, features = ["derive", "std", "help", "usage", "error-context"] }
+# Keep argument values (including memory text) out of parse errors.
+clap = { version = "4", default-features = false, features = ["derive", "std", "help", "usage"] }
 # ureq's wire traces include Authorization headers and request bodies.
 log = { version = "0.4", features = ["max_level_info"] }
 serde = { version = "1", features = ["derive"] }

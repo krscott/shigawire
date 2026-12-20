@@ -144,6 +144,7 @@ fn local_storage() {
         );
         Database::new(&format!("{url}/{name}"), "writer", &file).unwrap()
     };
+    remember(&database("cli"), &format!("{url}/cli"), &file);
     let db = database("notes");
     let records: Vec<Record> =
         serde_json::from_str(include_str!("../src/fixtures/v1.json")).unwrap();
@@ -289,4 +290,129 @@ fn local_storage() {
         poll_invalid(&wrong, &resumed),
         Err(Error::AccessDenied)
     ));
+}
+
+fn remember(db: &Database, url: &str, file: &Path) {
+    use shigawire::{Author, Authorization, Operation, RecordId, Scope, Source};
+    use std::io::Write;
+
+    let command = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_shigawire"));
+        command
+            .env_clear()
+            .env("SHIGAWIRE_DATABASE_URL", url)
+            .env("SHIGAWIRE_USERNAME", "writer")
+            .env("SHIGAWIRE_PASSWORD_FILE", file)
+            .arg("remember");
+        command
+    };
+    let read = |id: &str| {
+        let id = RecordId(uuid::NonNilUuid::new(id.parse().unwrap()).unwrap());
+        db.read(id).unwrap().unwrap()
+    };
+    let result = command().arg("Use metres.").output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let first = read(std::str::from_utf8(&result.stdout).unwrap().trim());
+    let entry = first.entry();
+    assert_eq!(entry.capture.authorization, Authorization::Requested);
+    assert!(entry.capture.sources.is_empty());
+    assert_eq!(
+        entry.operation,
+        Operation::Remember {
+            markdown: "Use metres.".into(),
+            author: Author::User,
+            scope: Scope::Global,
+            supersedes: Default::default(),
+        }
+    );
+
+    let activity = entry.capture.activity_id.0.to_string();
+    let text = "# Units\n\nUse **metres**.\n";
+    let mut child = command()
+        .args([
+            "--json",
+            "--author",
+            "agent",
+            "--authorization",
+            "approved",
+            "--activity-id",
+            &activity,
+            "--project",
+            "example.org/team/one",
+            "--project",
+            "example.org/team/two",
+            "--source",
+            "https://example.org/units",
+            "--item-id",
+            "item",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let output: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(output["activity_id"], activity);
+    let second = read(output["id"].as_str().unwrap());
+    let saved = second.entry();
+    assert_ne!(entry.id, saved.id);
+    assert_eq!(saved.capture.activity_id, entry.capture.activity_id);
+    assert_eq!(saved.capture.authorization, Authorization::Approved);
+    assert_eq!(
+        saved.capture.sources,
+        [
+            Source {
+                item_id: Some("item".into()),
+                ..Source::default()
+            },
+            Source {
+                reference: Some("https://example.org/units".into()),
+                ..Source::default()
+            },
+        ]
+    );
+    assert_eq!(
+        saved.operation,
+        Operation::Remember {
+            markdown: text.into(),
+            author: Author::Agent,
+            scope: Scope::Projects(
+                ["example.org/team/one".into(), "example.org/team/two".into()].into()
+            ),
+            supersedes: Default::default(),
+        }
+    );
+
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let result = command().arg("private").stdout(writer).output().unwrap();
+    assert!(!result.status.success());
+    let error = String::from_utf8(result.stderr).unwrap();
+    let id = error
+        .strip_prefix("error: saved ")
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap();
+    assert_ne!(read(id).entry().id, entry.id);
+    assert!(!error.contains("private"));
+
+    let result = command()
+        .env("SHIGAWIRE_USERNAME", "denied")
+        .arg("private")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    let error = String::from_utf8(result.stderr).unwrap();
+    assert!(error.contains("access"), "{error}");
+    assert!(!error.contains("private"));
 }

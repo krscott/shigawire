@@ -25,8 +25,8 @@ pub struct Database {
 /// Opaque position in one CouchDB 3.x database's changes feed.
 ///
 /// Start with `Checkpoint::default()`. Only restore checkpoints saved for
-/// the same database and consumer state. After replacement, restore from
-/// backup or a purge, rebuild that state from scratch with a new checkpoint.
+/// the same database and consumer state. Rebuild from scratch after replacing,
+/// restoring or purging the database. Tokens are limited to 16 KiB.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String")]
 pub struct Checkpoint(String);
@@ -36,7 +36,9 @@ impl TryFrom<String> for Checkpoint {
 
     fn try_from(token: String) -> Result<Self, Error> {
         // "now" is an instruction to skip existing rows, never a saved position.
-        if token.is_empty() || token == "now" {
+        // Allow for 3x percent encoding plus the path and other parameters
+        // below the HTTP client's 65,534-byte path and query limit.
+        if token.is_empty() || token == "now" || token.len() > 16 * 1024 {
             return Err(Error::InvalidChanges);
         }
         Ok(Self(token))
@@ -243,6 +245,8 @@ impl Database {
     /// from the unchanged checkpoint. Earlier callbacks may run again, so
     /// make effects idempotent by record ID or roll them back on failure.
     /// Save the checkpoint atomically with or after committing the effects.
+    /// If the commit can fail after this call, pass a clone and adopt its
+    /// new position only when the commit succeeds.
     ///
     /// ```
     /// # use shigawire::storage::{Checkpoint, Database, Error};
@@ -376,6 +380,11 @@ mod tests {
         for invalid in [r#""""#, r#""now""#, "null", "42"] {
             assert!(serde_json::from_str::<Checkpoint>(invalid).is_err());
         }
+        let mut token = "+".repeat(16 * 1024);
+        assert!(Checkpoint::try_from(token.clone()).is_ok());
+        token.push('+');
+        let page = serde_json::json!({"last_seq": token, "results": [], "pending": 0});
+        assert!(serde_json::from_value::<Page>(page).is_err());
     }
 
     #[test]

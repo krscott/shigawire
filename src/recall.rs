@@ -7,7 +7,6 @@ use shigawire::project::Recall;
 use shigawire::resolve::resolve;
 use shigawire::storage::{Checkpoint, Database, Error};
 use shigawire::{Author, Capture, Operation, Record, RecordId, Scope};
-use uuid::NonNilUuid;
 
 #[derive(clap::Args)]
 pub struct Options {
@@ -37,20 +36,12 @@ impl Options {
         Ok(recall)
     }
 
-    pub fn run(self, id: Option<&str>) -> Result<(), String> {
-        let id = id
-            .map(|value| {
-                value
-                    .parse()
-                    .ok()
-                    .and_then(NonNilUuid::new)
-                    .map(RecordId)
-                    .ok_or("expected a non-nil memory UUID")
-            })
-            .transpose()?;
+    pub fn run(self, id: Option<RecordId>) -> Result<(), String> {
         let selection = self.selection()?;
-        let records = history(&super::database()?).map_err(|e| e.to_string())?;
-        let memories = visible(&records, &selection).map_err(|e| e.to_string())?;
+        let records =
+            history(&super::database()?).map_err(|e| format!("cannot read local history: {e}"))?;
+        let memories = visible(&records, &selection)
+            .map_err(|e| format!("cannot resolve local history: {e}"))?;
         let mut out = io::stdout().lock();
         let result = match id {
             Some(id) => {

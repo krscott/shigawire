@@ -6,7 +6,9 @@ use std::time::SystemTime;
 
 use clap::{CommandFactory, Parser, Subcommand};
 use shigawire::storage::{Database, Error};
-use shigawire::{ActivityId, Author, Authorization, Capture, Operation, Record, Scope, Source};
+use shigawire::{
+    ActivityId, Author, Authorization, Capture, Operation, Record, RecordId, Scope, Source,
+};
 use uuid::NonNilUuid;
 
 mod recall;
@@ -240,7 +242,12 @@ fn run() -> Result<(), Failure> {
     let output = match Cli::try_parse().map(|cli| cli.command) {
         Ok(Some(Command::Remember(args))) => return remember(*args),
         Ok(Some(Command::Show { id, options })) => {
-            return options.run(Some(&id)).map_err(Failure::Rejected);
+            let id = id
+                .parse()
+                .ok()
+                .and_then(NonNilUuid::new)
+                .ok_or_else(|| Failure::Rejected("expected a non-nil memory UUID".into()))?;
+            return options.run(Some(RecordId(id))).map_err(Failure::Rejected);
         }
         Ok(Some(Command::List(options))) => return options.run(None).map_err(Failure::Rejected),
         Ok(None) => Cli::command().print_help(),

@@ -421,9 +421,25 @@ fn remember(db: &Database, url: &str, file: &Path) {
 fn recall(db: &Database, url: &str, file: &Path, put: impl Fn(&str, Value) -> Value) {
     use shigawire::Operation;
 
-    let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_shigawire"))
+    let directory = tempfile::tempdir().unwrap();
+    let command = |program: &str| {
+        let mut command = Command::new(program);
+        command
+            .current_dir(directory.path())
             .env_clear()
+            .env("PATH", env::var_os("PATH").unwrap())
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        command
+    };
+    assert!(
+        command("git")
+            .args(["init", "--quiet"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let run = |args: &[&str]| {
+        command(env!("CARGO_BIN_EXE_shigawire"))
             .env("SHIGAWIRE_DATABASE_URL", url)
             .env("SHIGAWIRE_USERNAME", "writer")
             .env("SHIGAWIRE_PASSWORD_FILE", file)
@@ -483,6 +499,21 @@ fn recall(db: &Database, url: &str, file: &Path, put: impl Fn(&str, Value) -> Va
     assert_eq!(listed, success(&["list", "--all-projects", "--json"]));
     assert!(!listed.contains(&id(original)));
     let shown = success(&["show", &id(correction), "--project", key, "--json"]);
+    assert!(
+        command("git")
+            .args([
+                "remote",
+                "add",
+                "origin",
+                "https://example.org/team/maps.git"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(listed, success(&["list", "--json"]));
+    assert_eq!(shown, success(&["show", &id(correction), "--json"]));
+    assert_eq!(success(&["list", "--project", "other", "--json"]), "[]\n");
     let shown: Value = serde_json::from_str(&shown).unwrap();
     assert_eq!(shown["id"], id(correction));
     assert_eq!(shown["capture"], json!(correction.entry().capture));

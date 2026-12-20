@@ -20,7 +20,8 @@ fn missing_or_invalid_tokenizer() {
 #[ignore = "requires the cached MiniLM model and CPU ONNX Runtime"]
 fn offline_minilm() {
     let directory = Path::new("result-embedding-model");
-    let mut model = MiniLm::load(directory).unwrap();
+    let mut model =
+        MiniLm::load(directory).unwrap_or_else(|e| panic!("{}: {e}", directory.display()));
     assert!(matches!(model.embed("   "), Err(Error::Empty)));
 
     // Reference cosines from the unpadded Python ONNX Runtime pipeline.
@@ -43,12 +44,16 @@ fn offline_minilm() {
     }
 
     let dir = tempfile::tempdir().unwrap();
-    fs::copy(
-        directory.join("tokenizer.json"),
-        dir.path().join("tokenizer.json"),
-    )
-    .unwrap();
+    let path = dir.path().join("tokenizer.json");
+    let tokenizer = fs::read(directory.join("tokenizer.json")).unwrap();
+    fs::write(&path, &tokenizer).unwrap();
     assert!(matches!(MiniLm::load(dir.path()), Err(Error::Model(_))));
     fs::write(dir.path().join("model.onnx"), b"invalid").unwrap();
     assert!(matches!(MiniLm::load(dir.path()), Err(Error::Model(_))));
+
+    // The vocabulary alone cannot detect a tokenizer that treats a sentence as one word.
+    let mut config: serde_json::Value = serde_json::from_slice(&tokenizer).unwrap();
+    config["pre_tokenizer"] = serde_json::Value::Null;
+    fs::write(path, serde_json::to_vec(&config).unwrap()).unwrap();
+    assert!(matches!(MiniLm::load(dir.path()), Err(Error::Tokenizer)));
 }

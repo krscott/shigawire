@@ -91,5 +91,5 @@ nix develop .#embedding -c cargo test --locked --features embedding --no-run
 Run the smoke test offline from the repository root.
 
 ```sh
-nix develop --offline .#embedding -c cargo test --locked --offline --features embedding --test embedding -- --include-ignored
+nix develop --offline .#embedding -c cargo test --locked --offline --features embedding --lib --test embedding -- --include-ignored
 ```

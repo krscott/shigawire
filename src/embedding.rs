@@ -4,7 +4,9 @@ use std::{env, path::Path};
 
 use once_cell::sync::OnceCell;
 use ort::{environment::Environment, session::Session, value::Tensor};
-use tokenizers::Tokenizer;
+use tokenizers::{
+    Tokenizer, pre_tokenizers::PreTokenizerWrapper, processors::PostProcessorWrapper,
+};
 
 pub type Embedding = [f32; 384];
 
@@ -25,6 +27,8 @@ pub enum Error {
     MissingRuntime,
     #[error("could not load ONNX Runtime from ORT_DYLIB_PATH: {0}")]
     Runtime(#[from] ort::LoadDynamicError),
+    #[error("could not initialize the CPU session, check ONNX Runtime: {0}")]
+    Setup(ort::Error),
     #[error("could not open MiniLM model.onnx from .#embedding-model: {0}")]
     Model(ort::Error),
     #[error("MiniLM tokenization failed, check tokenizer.json")]
@@ -47,10 +51,16 @@ impl MiniLm {
         if tokenizer.get_vocab_size(true) != 30522
             || tokenizer.token_to_id("[CLS]") != Some(CLS)
             || tokenizer.token_to_id("[SEP]") != Some(SEP)
+            || !matches!(
+                tokenizer.get_pre_tokenizer(),
+                Some(PreTokenizerWrapper::BertPreTokenizer(_))
+            )
         {
             return Err(Error::Tokenizer);
         }
+        // Apply the single-sequence template ourselves after splitting into windows.
         tokenizer
+            .with_post_processor(None::<PostProcessorWrapper>)
             .with_padding(None)
             .with_truncation(None)
             .map_err(|_| Error::Tokenizer)?;
@@ -59,11 +69,15 @@ impl MiniLm {
         static ENVIRONMENT: OnceCell<Environment> = OnceCell::new();
         let environment = ENVIRONMENT.get_or_try_init(|| -> Result<_, Error> {
             let runtime = env::var_os("ORT_DYLIB_PATH").ok_or(Error::MissingRuntime)?;
-            Ok(ort::init_from(runtime)?.with_telemetry(false).build()?)
+            ort::init_from(runtime)?
+                .with_telemetry(false)
+                .build()
+                .map_err(Error::Setup)
         })?;
-        let session = Session::builder(environment)?
+        let session = Session::builder(environment)
+            .map_err(Error::Setup)?
             .with_intra_threads(1)
-            .map_err(ort::Error::from)?
+            .map_err(|e| Error::Setup(e.into()))?
             .commit_from_file(directory.join("model.onnx"))
             .map_err(Error::Model)?;
         Ok(Self { tokenizer, session })

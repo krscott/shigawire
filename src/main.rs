@@ -9,6 +9,8 @@ use shigawire::storage::{Database, Error};
 use shigawire::{ActivityId, Author, Authorization, Capture, Operation, Record, Scope, Source};
 use uuid::NonNilUuid;
 
+mod recall;
+
 /// Shigawire is an offline-first personal knowledge base.
 #[derive(Parser)]
 #[command(version)]
@@ -20,7 +22,16 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Save one Markdown memory in local CouchDB.
-    Remember(Remember),
+    Remember(Box<Remember>),
+    /// Show one visible memory with its sources.
+    Show {
+        /// Memory UUID returned by remember.
+        id: String,
+        #[command(flatten)]
+        options: recall::Options,
+    },
+    /// List visible memories, newest first.
+    List(recall::Options),
 }
 
 #[derive(clap::Args)]
@@ -226,11 +237,13 @@ fn remember(args: Remember) -> Result<(), Failure> {
 }
 
 fn run() -> Result<(), Failure> {
-    let output = match Cli::try_parse() {
-        Ok(Cli {
-            command: Some(Command::Remember(args)),
-        }) => return remember(args),
-        Ok(Cli { command: None }) => Cli::command().print_help(),
+    let output = match Cli::try_parse().map(|cli| cli.command) {
+        Ok(Some(Command::Remember(args))) => return remember(*args),
+        Ok(Some(Command::Show { id, options })) => {
+            return options.run(Some(&id)).map_err(Failure::Rejected);
+        }
+        Ok(Some(Command::List(options))) => return options.run(None).map_err(Failure::Rejected),
+        Ok(None) => Cli::command().print_help(),
         Err(error) if error.use_stderr() => {
             use clap::error::ErrorKind;
             let hint = match error.kind() {
@@ -238,7 +251,7 @@ fn run() -> Result<(), Failure> {
                 ErrorKind::UnknownArgument => {
                     "Check options with --help. For remember, quote Markdown as one argument and put -- before text starting with a hyphen, or pipe it to stdin."
                 }
-                _ => "Check option names and values with 'shigawire remember --help'.",
+                _ => "Check arguments with 'shigawire <command> --help'.",
             };
             let _ = writeln!(io::stderr(), "{error}{hint}");
             std::process::exit(error.exit_code());

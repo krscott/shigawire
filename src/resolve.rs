@@ -123,12 +123,12 @@ mod tests {
 
     #[test]
     fn consolidation_leaves_unrelated_identical_memories_alone() {
-        let a = remember(1, &[]);
+        let a = remember(5, &[]);
         let b = remember(2, &[]);
         let c = remember(3, &[]);
-        let merged = remember(4, &[1, 2]);
+        let merged = remember(4, &[5, 2]);
         check_orders(&mut [], 0, &BTreeSet::new());
-        check_orders(&mut [&a, &b, &c], 0, &BTreeSet::from([id(1), id(2), id(3)]));
+        check_orders(&mut [&a, &b, &c], 0, &BTreeSet::from([id(5), id(2), id(3)]));
         check_orders(
             &mut [&merged, &a, &b, &c],
             0,
@@ -140,6 +140,12 @@ mod tests {
     fn supersession_ignores_scope_and_visibility_operations() {
         let [restore, forget, correction, first, second]: [Record; 5] =
             serde_json::from_str(include_str!("fixtures/v1.json")).unwrap();
+        check_orders(
+            &mut [&forget, &second],
+            0,
+            &BTreeSet::from([second.entry().id]),
+        );
+
         let mut entry = correction.entry().clone();
         entry.capture.captured_at_ms = i64::MIN;
         let correction = Record::try_from(Versioned::V1(entry)).unwrap();

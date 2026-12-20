@@ -45,6 +45,15 @@
           COUCHDB = "${pkgs.couchdb3}";
         };
 
+        devShells.embedding = pkgs.mkShell {
+          packages = [
+            pkgs.cargo
+            pkgs.rustc
+            pkgs.clippy
+          ];
+          ORT_DYLIB_PATH = "${pkgs.onnxruntime}/lib/libonnxruntime${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
+        };
+
         devShells.default = pkgs.mkShell {
           packages = with pkgs; [
             cargo

@@ -67,3 +67,29 @@ tokenizer's 128-token truncation with the
 Pass `input_ids`, `attention_mask` and `token_type_ids` as int64 tensors.
 Average `last_hidden_state` over tokens with attention mask 1, then L2-normalize
 the 384-dimensional vector for cosine similarity.
+
+## Rust CPU inference
+
+Enable the `embedding` Cargo feature and use `shigawire::embedding::MiniLm::load`
+with the trusted model directory above. Reuse the session and call `embed`
+with one query or memory at a time. Text that produces no tokens returns
+an error. The optional Nix shell sets `ORT_DYLIB_PATH` to the local ONNX
+Runtime library. Ordinary capture needs neither the runtime nor the model.
+
+Each nonoverlapping window holds up to 254 WordPiece tokens plus `[CLS]`
+and `[SEP]`. The model sees each window independently. Pool all token states,
+including each window's two special tokens, and normalize once per text.
+This weights windows by token count. A short final window contributes less
+than a full one.
+
+Cache the shell and Rust dependencies alongside the model before going offline.
+
+```sh
+nix develop .#embedding -c cargo test --locked --features embedding --no-run
+```
+
+Run the smoke test offline from the repository root.
+
+```sh
+nix develop --offline .#embedding -c cargo test --locked --offline --features embedding --test embedding -- --include-ignored
+```

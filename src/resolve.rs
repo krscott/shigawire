@@ -10,24 +10,6 @@ pub struct ConflictingRecords {
     pub ids: BTreeSet<RecordId>,
 }
 
-/// Return the known Remember IDs that no supplied Remember supersedes.
-///
-/// This computes supersession only. Tips are **not** safe for recall. Use
-/// [`resolve`] on the full available history to account for logical forgetting.
-///
-/// Supersession is assumed to reference earlier memories. Missing targets are
-/// allowed. This does not validate chronology or target kinds across records:
-/// every ID named by a supersession is excluded, even in a cycle.
-///
-/// Identical deliveries count once. Conflicting records under any ID reject
-/// the input. Forget and Restore participate only in this identity check.
-pub fn supersession_tips<'a>(
-    records: impl IntoIterator<Item = &'a Record>,
-) -> Result<BTreeSet<RecordId>, ConflictingRecords> {
-    let records = unique_records(records)?;
-    Ok(supersession(&records).0)
-}
-
 fn unique_records<'a>(
     records: impl IntoIterator<Item = &'a Record>,
 ) -> Result<BTreeMap<RecordId, &'a Record>, ConflictingRecords> {
@@ -76,12 +58,20 @@ pub struct Resolution {
 
 /// Resolve the full available history, including hidden and superseded records.
 ///
+/// Identical deliveries count once. Distinct records under the same ID reject
+/// the entire input with [`ConflictingRecords`]. Delivery order and timestamps
+/// do not establish causality.
+///
+/// Every Remember supersedes the memories it names, even if it is hidden or
+/// part of a cycle. A memory is visible if it is neither superseded nor hidden.
+///
 /// Each Restore cancels exactly the Forget IDs it names, regardless of delivery
 /// order. Each remaining Forget hides its target, its ancestors, and all
 /// corrections derived from any of them. Forgetting one input of a consolidation
 /// hides the consolidation without crossing back to its other independent inputs.
 ///
-/// The identity and reference assumptions of [`supersession_tips`] apply.
+/// References are assumed to name earlier operations of the intended kind.
+/// The resolver does not validate chronology or target kinds across records.
 /// A missing parent ID still connects known corrections and forgets targeting it.
 /// No links through unseen records are inferred. Recompute when more records arrive.
 pub fn resolve<'a>(
@@ -212,7 +202,7 @@ mod tests {
 
     fn check_orders(records: &mut [&Record], expected: &BTreeSet<RecordId>) {
         each_order(records, 0, &|order| {
-            assert_eq!(&supersession_tips(order.iter().copied()).unwrap(), expected);
+            assert_eq!(&resolve(order.iter().copied()).unwrap().visible, expected);
         });
     }
 
@@ -247,20 +237,38 @@ mod tests {
     }
 
     #[test]
-    fn supersession_ignores_scope_and_visibility_operations() {
-        let [restore, forget, correction, first, second]: [Record; 5] =
+    fn hidden_project_correction_still_supersedes_global_memories() {
+        let [restore, forget, correction, independent, target]: [Record; 5] =
             serde_json::from_str(include_str!("fixtures/v1.json")).unwrap();
-        check_orders(
-            &mut [&forget, &second],
-            &BTreeSet::from([second.entry().id]),
-        );
+        each_order(&mut [&forget, &target], 0, &|order| {
+            let result = resolve(order.iter().copied()).unwrap();
+            assert!(result.visible.is_empty());
+            assert_eq!(result.hidden, BTreeSet::from([target.entry().id]));
+            assert!(result.superseded.is_empty());
+        });
 
         let mut entry = correction.entry().clone();
         entry.capture.captured_at_ms = i64::MIN;
         let correction = Record::try_from(Versioned::V1(entry)).unwrap();
+        each_order(
+            &mut [&forget, &correction, &independent, &target],
+            0,
+            &|order| {
+                let result = resolve(order.iter().copied()).unwrap();
+                assert!(result.visible.is_empty());
+                assert_eq!(
+                    result.hidden,
+                    BTreeSet::from([target.entry().id, correction.entry().id])
+                );
+                assert_eq!(
+                    result.superseded,
+                    BTreeSet::from([target.entry().id, independent.entry().id])
+                );
+            },
+        );
         let expected = BTreeSet::from([correction.entry().id]);
         check_orders(
-            &mut [&restore, &forget, &correction, &first, &second],
+            &mut [&restore, &forget, &correction, &independent, &target],
             &expected,
         );
     }
@@ -277,12 +285,8 @@ mod tests {
             different_capture,
         ];
         let expected = ConflictingRecords { ids: ids(&[1, 2]) };
-        assert_eq!(supersession_tips(&records).unwrap_err(), expected);
-        assert_eq!(
-            supersession_tips(records.iter().rev()).unwrap_err(),
-            expected
-        );
         assert_eq!(resolve(&records).unwrap_err(), expected);
+        assert_eq!(resolve(records.iter().rev()).unwrap_err(), expected);
         let conflicting = [forget(5, 1), restore(5, &[4])];
         assert_eq!(resolve(&conflicting).unwrap_err().ids, ids(&[5]));
     }

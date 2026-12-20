@@ -1,25 +1,287 @@
-use std::io::{self, Write};
+use std::env;
+use std::io::{self, IsTerminal, Read, Write};
+use std::path::Path;
 use std::process::ExitCode;
+use std::time::SystemTime;
 
-use clap::{CommandFactory, Parser};
+use clap::{CommandFactory, Parser, Subcommand};
+use shigawire::storage::{Database, Error};
+use shigawire::{ActivityId, Author, Authorization, Capture, Operation, Record, Scope, Source};
+use uuid::NonNilUuid;
 
 /// Shigawire is an offline-first personal knowledge base.
 #[derive(Parser)]
 #[command(version)]
-struct Cli {}
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
 
-fn main() -> ExitCode {
+#[derive(Subcommand)]
+enum Command {
+    /// Save one Markdown memory in local CouchDB.
+    Remember(Remember),
+}
+
+#[derive(clap::Args)]
+#[command(
+    after_help = "Set SHIGAWIRE_DATABASE_URL, SHIGAWIRE_USERNAME and SHIGAWIRE_PASSWORD_FILE for local CouchDB."
+)]
+struct Remember {
+    /// UTF-8 text up to 1 MiB. Omit to read private or multiline text from stdin.
+    markdown: Option<String>,
+    /// Canonical project key (repeatable). Defaults to global even inside Git.
+    #[arg(long)]
+    project: Vec<String>,
+    /// Who wrote the memory: user, agent or agent-inference.
+    #[arg(long, default_value = "user")]
+    author: String,
+    /// How capture was authorized: requested, approved or autonomous.
+    #[arg(long, default_value = "requested")]
+    authorization: String,
+    /// Group related submissions under one non-nil UUID.
+    #[arg(long)]
+    activity_id: Option<String>,
+    /// Cite a document or URL without fetching it (repeatable).
+    #[arg(long)]
+    source: Vec<String>,
+    /// Print a JSON object with id and activity_id.
+    #[arg(long)]
+    json: bool,
+    #[command(flatten)]
+    origin: Origin,
+}
+
+/// Optional provenance for a single session item.
+#[derive(clap::Args)]
+#[command(next_help_heading = "Session source")]
+struct Origin {
+    /// Machine where the memory originated.
+    #[arg(long)]
+    machine: Option<String>,
+    /// Agent application or runtime.
+    #[arg(long)]
+    harness: Option<String>,
+    /// Model that produced the memory.
+    #[arg(long)]
+    model: Option<String>,
+    /// Session ID assigned by the harness.
+    #[arg(long)]
+    native_session: Option<String>,
+    /// T3 environment ID for the thread.
+    #[arg(long)]
+    t3_environment: Option<String>,
+    /// T3 thread ID.
+    #[arg(long)]
+    t3_thread: Option<String>,
+    /// Specific message or session item ID.
+    #[arg(long)]
+    item_id: Option<String>,
+}
+
+fn markdown(input: Option<String>) -> Result<String, &'static str> {
+    const LIMIT: usize = 1024 * 1024;
+    let bytes = match input {
+        Some(text) => text.into_bytes(),
+        None if io::stdin().is_terminal() => return Err("provide Markdown or pipe it to stdin"),
+        None => {
+            let mut bytes = Vec::new();
+            io::stdin()
+                .take(LIMIT as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| "could not read Markdown from stdin")?;
+            bytes
+        }
+    };
+    if bytes.len() > LIMIT {
+        return Err("Markdown exceeds 1 MiB");
+    }
+    String::from_utf8(bytes).map_err(|_| "Markdown must be UTF-8")
+}
+
+impl Remember {
+    fn record(self) -> Result<Record, &'static str> {
+        let author = match self.author.as_str() {
+            "user" => Author::User,
+            "agent" => Author::Agent,
+            "agent-inference" => Author::AgentInference,
+            _ => return Err("--author must be user, agent or agent-inference"),
+        };
+        let authorization = match self.authorization.as_str() {
+            "requested" => Authorization::Requested,
+            "approved" => Authorization::Approved,
+            "autonomous" => Authorization::Autonomous,
+            _ => return Err("--authorization must be requested, approved or autonomous"),
+        };
+        let activity_id = match self.activity_id {
+            Some(id) => id
+                .parse()
+                .ok()
+                .and_then(NonNilUuid::new)
+                .ok_or("--activity-id must be a non-nil UUID")?,
+            None => NonNilUuid::new_v4(),
+        };
+        let origin = Source {
+            machine: self.origin.machine,
+            harness: self.origin.harness,
+            model: self.origin.model,
+            native_session: self.origin.native_session,
+            t3_environment: self.origin.t3_environment,
+            t3_thread: self.origin.t3_thread,
+            item_id: self.origin.item_id,
+            reference: None,
+        };
+        let mut sources = Vec::new();
+        if origin != Source::default() {
+            sources.push(origin);
+        }
+        sources.extend(self.source.into_iter().map(|reference| Source {
+            reference: Some(reference),
+            ..Source::default()
+        }));
+        let operation = Operation::Remember {
+            markdown: markdown(self.markdown)?,
+            author,
+            scope: if self.project.is_empty() {
+                Scope::Global
+            } else {
+                Scope::Projects(self.project.into_iter().collect())
+            },
+            supersedes: Default::default(),
+        };
+        let captured_at_ms = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_err(|_| "system clock precedes the Unix epoch")?
+            .as_millis()
+            .try_into()
+            .map_err(|_| "system clock out of range")?;
+        Record::new(
+            Capture {
+                activity_id: ActivityId(activity_id),
+                captured_at_ms,
+                authorization,
+                sources,
+            },
+            operation,
+        )
+    }
+}
+
+fn database() -> Result<Database, String> {
+    let url = env::var("SHIGAWIRE_DATABASE_URL").map_err(|_| "set SHIGAWIRE_DATABASE_URL")?;
+    let username = env::var("SHIGAWIRE_USERNAME").map_err(|_| "set SHIGAWIRE_USERNAME")?;
+    let file = env::var_os("SHIGAWIRE_PASSWORD_FILE").ok_or("set SHIGAWIRE_PASSWORD_FILE")?;
+    Database::new(&url, &username, Path::new(&file)).map_err(|error| error.to_string())
+}
+
+#[derive(Debug)]
+enum Failure {
+    Rejected(String),
+    CheckDocument(String),
+}
+
+fn persist(
+    record: &Record,
+    mut create: impl FnMut(&Record) -> Result<(), Error>,
+) -> Result<(), Failure> {
+    // Size errors can also come from reading the response after a PUT.
+    match create(record) {
+        Ok(()) => return Ok(()),
+        Err(Error::Transport | Error::Unconfirmed | Error::TooLarge) => (),
+        Err(Error::Http(status)) if !status.is_client_error() => (),
+        Err(error) => return Err(Failure::Rejected(error.to_string())),
+    }
+    create(record).map_err(|error| {
+        let reason = match error {
+            Error::Transport => "check the local CouchDB service".to_owned(),
+            Error::Unconfirmed => "no valid acknowledgement".to_owned(),
+            other => other.to_string(),
+        };
+        Failure::CheckDocument(format!(
+            "write unconfirmed after retry ({reason}). Check local CouchDB for document {} before resubmitting. A new invocation can create a duplicate.",
+            record.entry().id.0
+        ))
+    })
+}
+
+fn remember(args: Remember) -> Result<(), Failure> {
+    let json = args.json;
+    let record = args
+        .record()
+        .map_err(|error| Failure::Rejected(error.into()))?;
+    let db = database().map_err(Failure::Rejected)?;
+    persist(&record, |record| db.create(record))?;
+    let id = record.entry().id;
+    let output = if json {
+        serde_json::json!({"id": id, "activity_id": record.entry().capture.activity_id}).to_string()
+    } else {
+        id.0.to_string()
+    };
+    writeln!(io::stdout(), "{output}").map_err(|error| {
+        Failure::CheckDocument(format!(
+            "saved {} but cannot write output: {error}. Do not resubmit.",
+            id.0
+        ))
+    })
+}
+
+fn run() -> Result<(), Failure> {
     let output = match Cli::try_parse() {
-        Ok(_) => Cli::command().print_help(),
-        Err(error) if error.use_stderr() => error.exit(),
+        Ok(Cli {
+            command: Some(Command::Remember(args)),
+        }) => return remember(args),
+        Ok(Cli { command: None }) => Cli::command().print_help(),
+        Err(error) if error.use_stderr() => {
+            use clap::error::ErrorKind;
+            let hint = match error.kind() {
+                ErrorKind::InvalidSubcommand => "See 'shigawire --help' for commands.",
+                ErrorKind::UnknownArgument => {
+                    "Check options with --help. For remember, quote Markdown as one argument and put -- before text starting with a hyphen, or pipe it to stdin."
+                }
+                _ => "Check option names and values with 'shigawire remember --help'.",
+            };
+            let _ = writeln!(io::stderr(), "{error}{hint}");
+            std::process::exit(error.exit_code());
+        }
         Err(info) => info.print(),
     };
+    output.map_err(|error| Failure::Rejected(format!("cannot write output: {error}")))
+}
 
-    match output {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            let _ = writeln!(io::stderr(), "error: cannot write output: {error}");
-            ExitCode::FAILURE
-        }
+fn main() -> ExitCode {
+    let (code, error) = match run() {
+        Ok(()) => return ExitCode::SUCCESS,
+        Err(Failure::Rejected(error)) => (ExitCode::FAILURE, error),
+        Err(Failure::CheckDocument(error)) => (ExitCode::from(3), error),
+    };
+    let _ = writeln!(io::stderr(), "error: {error}");
+    code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_preserves_the_whole_record_even_when_confirmation_fails() {
+        let records: Vec<Record> = serde_json::from_str(include_str!("fixtures/v1.json")).unwrap();
+        let record = &records[2];
+        let mut attempts = Vec::new();
+        let Failure::CheckDocument(error) = persist(record, |attempt| {
+            attempts.push(attempt.clone());
+            Err(if attempts.len() == 1 {
+                Error::Unconfirmed
+            } else {
+                Error::Transport
+            })
+        })
+        .unwrap_err() else {
+            panic!("lost acknowledgement must warn about duplicates")
+        };
+        assert_eq!(attempts, [record.clone(), record.clone()]);
+        assert!(error.contains(&record.entry().id.0.to_string()));
+        assert!(error.contains("duplicate"));
+        assert!(!error.contains("retry the same operation"));
+        assert!(!error.contains("metric"));
     }
 }

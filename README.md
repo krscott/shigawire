@@ -22,16 +22,17 @@ export SHIGAWIRE_DATABASE_URL=http://127.0.0.1:5984/memories
 export SHIGAWIRE_USERNAME=writer
 export SHIGAWIRE_PASSWORD_FILE="$XDG_RUNTIME_DIR/shigawire-password"
 
-shigawire remember 'Use **metric** units.'
-shigawire remember --project example.org/team/maps --author agent \
+./result/bin/shigawire remember -- '- Use **metric** units.'
+./result/bin/shigawire remember --project example.org/team/maps --author agent \
   --authorization approved --source https://example.org/units --json < note.md
 ```
 
-Omit the argument to pipe UTF-8 Markdown (up to 1 MiB) verbatim. Use stdin
+Use `--` before text starting with a hyphen. Omit the argument to pipe
+UTF-8 Markdown (up to 1 MiB) verbatim. Use stdin
 for private text and agent input. Arguments may appear in process listings
 and shell history. Scope defaults to global even inside a Git repository.
 Repeat `--project` for exact canonical project keys and `--source` for citations.
-See `shigawire remember --help` for optional session metadata.
+See `./result/bin/shigawire remember --help` for optional session metadata.
 
 Success prints the saved ID or, with `--json`, an object containing `id` and
 `activity_id`. Pass that activity UUID to `--activity-id` to group distinct

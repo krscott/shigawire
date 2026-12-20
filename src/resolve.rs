@@ -158,7 +158,8 @@ mod tests {
             id: id(n),
             capture: Capture {
                 activity_id: ActivityId(id(100).0),
-                captured_at_ms: 0,
+                // Later corrections and restores can have earlier timestamps.
+                captured_at_ms: -i64::try_from(n).unwrap(),
                 authorization: Authorization::Requested,
                 sources: vec![],
             },
@@ -312,6 +313,24 @@ mod tests {
                 },
             );
         }
+    }
+
+    #[test]
+    fn separate_restores_accumulate_without_clearing_an_unseen_forget() {
+        let mut history = vec![
+            remember(1, &[]),
+            remember(2, &[]),
+            forget(3, 1),
+            forget(4, 1),
+            forget(5, 2),
+        ];
+        assert_eq!(resolve(&history).unwrap().hidden, ids(&[1, 2]));
+
+        history.extend([restore(6, &[3]), restore(7, &[5])]);
+        assert_eq!(resolve(&history).unwrap().visible, ids(&[2]));
+
+        history.push(restore(8, &[4]));
+        assert_eq!(resolve(history.iter().rev()).unwrap().visible, ids(&[1, 2]));
     }
 
     #[test]

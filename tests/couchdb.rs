@@ -444,15 +444,18 @@ fn recall(db: &Database, url: &str, file: &Path, put: impl Fn(&str, Value) -> Va
     };
     let id = |r: &Record| r.entry().id.0.to_string();
     let capture = &global.entry().capture;
-    let extra = Record::new(capture.clone(), global.entry().operation.clone()).unwrap();
+    let mut later = capture.clone();
+    later.captured_at_ms += 1;
+    let extra = Record::new(later, global.entry().operation.clone()).unwrap();
     db.create(original).unwrap();
     db.create(global).unwrap();
+    db.create(&extra).unwrap();
     let initial = success(&["list", "--json"]);
     let initial: Vec<Value> = serde_json::from_str(&initial).unwrap();
-    assert_eq!(initial.len(), 2);
-    assert_eq!(initial[0]["id"], id(original));
-    assert_eq!(initial[1]["id"], id(global));
-    db.create(&extra).unwrap();
+    assert_eq!(initial.len(), 3);
+    assert_eq!(initial[0]["id"], id(&extra));
+    assert_eq!(initial[1]["id"], id(original));
+    assert_eq!(initial[2]["id"], id(global));
     // Push the project correction past the first 32-row page.
     for _ in 0..32 {
         db.create(

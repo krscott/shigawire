@@ -1,6 +1,6 @@
 //! Filter visible memories by project before ranking. Matching project
 //! exceptions and global memories coexist. Neither overrides the other.
-//! Capture uses [`Scope::default`] (global) unless given an explicit scope.
+//! Use [`Scope::default`] (global) for capture unless a scope was requested.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -56,13 +56,14 @@ impl Recall {
     }
 }
 
-/// Read the repository's own fetch URLs locally, without includes, push URLs,
-/// user-specific rewrites or network access. Prefer origin (the fork) over
+/// Read repository and worktree fetch URLs without includes, push URLs,
+/// user configuration or network access. Prefer origin (the fork) over
 /// upstream. Otherwise require a single URL. Missing Git, unreadable config,
 /// ambiguous or unsupported remotes all leave the project unknown.
 ///
-/// Keys are lowercase host plus case-preserved namespace and repository.
-/// Use an explicit identity for aliases, custom ports or local repositories.
+/// Keys are a lowercase dotted host plus case-preserved namespace and repository.
+/// Use an explicit identity for aliases, custom ports, local repositories or
+/// repositories that require a user-level `safe.directory` exception.
 pub fn git_project(directory: &Path) -> Option<String> {
     // Keep ambient Git overrides and tracing out of discovery. Capture both
     // streams: even Git diagnostics can contain credentials.
@@ -73,7 +74,6 @@ pub fn git_project(directory: &Path) -> Option<String> {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .args([
             "config",
-            "--local",
             "--no-includes",
             "--null",
             "--get-regexp",
@@ -85,24 +85,14 @@ pub fn git_project(directory: &Path) -> Option<String> {
         return None;
     }
     let config = std::str::from_utf8(&output.stdout).ok()?;
-    let mut urls = config
+    let mut urls: Vec<_> = config
         .split_terminator('\0')
-        .map(|entry| entry.split_once('\n'));
-    let mut origins = urls
-        .clone()
-        .flatten()
-        .filter(|(key, _)| *key == "remote.origin.url");
-    let url = match origins.next() {
-        Some((_, url)) if origins.next().is_none() => url,
-        None => {
-            let (_, url) = urls.next()??;
-            if urls.next().is_some() {
-                return None;
-            }
-            url
-        }
-        _ => return None,
-    };
+        .map(|entry| entry.split_once('\n'))
+        .collect::<Option<_>>()?;
+    if urls.iter().any(|(key, _)| *key == "remote.origin.url") {
+        urls.retain(|(key, _)| *key == "remote.origin.url");
+    }
+    let [(_, url)] = urls[..] else { return None };
     remote_key(url)
 }
 
@@ -120,24 +110,21 @@ fn remote_key(url: &str) -> Option<String> {
         let host = without_user(authority)?;
         (host.strip_suffix(port).unwrap_or(host), path)
     } else {
-        // scp syntax. Require a qualified host to avoid drive letters and
-        // ambiguous scheme or local path prefixes.
         let (authority, path) = url.split_once(':')?;
-        let host = without_user(authority)?;
-        if !host.contains('.') {
-            return None;
-        }
-        (host, path)
+        (without_user(authority)?, path)
     };
 
-    if !host.split('.').all(|label| {
-        !label.is_empty()
-            && !label.starts_with('-')
-            && !label.ends_with('-')
-            && label
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    }) {
+    // Reject single-label aliases and drive letters in scp-like paths.
+    if !host.contains('.')
+        || !host.split('.').all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+    {
         return None;
     }
     let path = path.strip_suffix('/').unwrap_or(path);
@@ -190,6 +177,9 @@ mod tests {
             "../git@example.org:team/repo",
             "C:/team/repo",
             "file:///team/repo",
+            "ssh://alias/team/repo",
+            "git@alias:team/repo",
+            "https://alias/team/repo",
             "ext::helper example.org/team/repo",
             "ssh://example.org:2222/team/repo",
             "https://example.org/repo",

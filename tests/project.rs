@@ -88,6 +88,33 @@ fn clones_and_linked_worktrees_recall_the_fork_alongside_global_memories() {
     let component = Recall::current(&nested, Some("component")).unwrap();
     assert!(component.matches(&projects(["component"])));
     assert!(!component.matches(&projects([fork])));
+
+    git(&one, &["remote", "remove", "origin"]);
+    git(&one, &["config", "extensions.worktreeConfig", "true"]);
+    git(
+        &nested,
+        &[
+            "config",
+            "--worktree",
+            "remote.origin.url",
+            "https://example.org/fork/app",
+        ],
+    );
+    assert_eq!(git_project(&nested).as_deref(), Some(fork));
+    assert_eq!(git_project(&one).as_deref(), Some(upstream));
+}
+
+#[test]
+fn a_valueless_url_still_makes_origin_ambiguous() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path();
+    git(dir, &["init"]);
+    std::fs::write(
+        dir.join(".git/config"),
+        "[remote \"origin\"]\nurl = https://example.org/fork/app\nurl\n",
+    )
+    .unwrap();
+    assert_eq!(git_project(dir), None);
 }
 
 #[test]

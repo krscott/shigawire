@@ -45,3 +45,25 @@ Eligibility checks cover only the submitted ranks. Every excluded result is
 reported separately, even after a hit. Its position still counts. The command
 exits successfully when it can score the input. For eligibility, require
 zero reported violations regardless of relevance.
+
+## Offline model files
+
+From the repository root, cache the optional
+[all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)
+model (Apache-2.0) before going offline.
+
+```sh
+nix build .#embedding-model
+ls result/model.onnx result/tokenizer.json
+```
+
+Keep the result link to protect the files from Nix garbage collection.
+The default build and the scorer above do not need the model.
+
+For local inference, use the same unprefixed text encoding for queries and
+documents. Include special tokens, disable fixed padding and override the
+tokenizer's 128-token truncation with the
+[sentence model's 256-token limit](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/blob/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/sentence_bert_config.json).
+Pass `input_ids`, `attention_mask` and `token_type_ids` as int64 tensors.
+Average `last_hidden_state` over tokens with attention mask 1, then L2-normalize
+the 384-dimensional vector for cosine similarity.

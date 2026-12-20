@@ -1,29 +1,36 @@
-# shigawire
+# Shigawire
 
-Project description goes here.
+Shigawire is an offline-first personal knowledge base in early development.
+The CLI currently provides help and version information.
+
+With Nix flakes enabled, run these commands from the repository root.
+
+```sh
+nix run                 # Show help
+nix run . -- --version  # Print the package version
+nix build               # Build ./result/bin/shigawire
+```
 
 ## Development
 
-Enter the development shell with `nix develop`, then run:
+Enter the Rust development shell with `nix develop`.
 
 ```sh
 just build
-just run
+just run --help
 just test
 just format
 just check
 ```
 
-`just build` and `just run` use the local build path. To build or run the Nix
-package, use `nix build` or `nix run`.
-`just test` builds the local program and checks its output.
+`just check` checks formatting, runs Clippy, ShellCheck and Cargo tests, then
+builds and smoke-tests the Nix package. Formatting and shell checks cover
+tracked files, so stage new files to include them.
 
-`just check` checks formatting, runs ShellCheck, and validates the flake without
-rewriting source files. Formatting and shell checks cover tracked files; stage
-new files with `git add` to include them.
+Run `just install-hooks` to format fully staged files on commit. The hook
+leaves partially staged files alone.
 
-Install the formatting hook with `just install-hooks`. It formats fully staged
-files and leaves partially staged files alone.
+Update Rust dependencies in `Cargo.lock` with `cargo update`.
 
 Update dependencies with `nix flake update`.
 

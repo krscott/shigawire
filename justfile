@@ -4,22 +4,13 @@ default:
     just --list
 
 build:
-    printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'printf '\''Hello from hello.sh\n'\''' > hello.sh
-    chmod +x hello.sh
+    cargo build --locked
 
-run: build
-    ./hello.sh
+run *args:
+    cargo run --locked -- "$@"
 
-# Test the locally built program.
-test: build
-    #!/usr/bin/env bash
-    set -euo pipefail
-    expected='Hello from hello.sh'
-    actual=$(./hello.sh)
-    if [[ "$actual" != "$expected" ]]; then
-        printf 'Expected: %s\nActual: %s\n' "$expected" "$actual" >&2
-        exit 1
-    fi
+test:
+    cargo test --locked
 
 # Format files, or all tracked files when no files are provided.
 format *files:
@@ -45,11 +36,19 @@ _format mode *files:
     fi
 
     for file in "${files[@]}"; do
-        if [ ! -f "$file" ]; then
+        if [[ ! -f "$file" || -L "$file" ]]; then
             continue
         fi
 
         case "$file" in
+            *.rs)
+                # Don't follow mod declarations into partially staged files.
+                rustfmt_args=(--edition 2024 --config skip_children=true)
+                if [[ "$mode" == check ]]; then
+                    rustfmt_args+=(--check)
+                fi
+                rustfmt "${rustfmt_args[@]}" -- "$file"
+            ;;
             justfile|Justfile|.justfile|*/justfile|*/Justfile|*/.justfile)
                 if [[ "$mode" == check ]]; then
                     just --unstable --fmt --check --justfile "$file"
@@ -74,10 +73,11 @@ _format mode *files:
         esac
     done
 
-# Check tracked shell scripts and Git hooks.
+# Lint Rust, tracked shell scripts and Git hooks.
 lint:
     #!/usr/bin/env bash
     set -euo pipefail
+    cargo clippy --locked --all-targets -- -D warnings
     while IFS= read -r -d '' file; do
         [[ -f "$file" ]] || continue
         case "$file" in
@@ -85,8 +85,8 @@ lint:
         esac
     done < <(git ls-files -z)
 
-# Run non-mutating formatting, shell, and Nix checks.
-check: format-check lint
+# Check formatting, lint, test and verify the Nix package.
+check: format-check lint test
     nix flake check -L --no-update-lock-file
 
 # Format staged files for git pre-commit.
@@ -120,7 +120,7 @@ pre-commit:
     fi
 
     just format "${format_files[@]}"
-    git add -- "${format_files[@]}"
+    git --literal-pathspecs add -- "${format_files[@]}"
 
 # Install a pre-commit hook that formats git-changed files.
 install-hooks:

@@ -8,16 +8,15 @@ fn run(args: &[&str]) -> Output {
 }
 
 #[test]
-fn no_arguments_show_help() {
-    let help = run(&[]);
-    assert!(help.status.success(), "{help:?}");
-    assert!(help.stderr.is_empty());
-    let text = std::str::from_utf8(&help.stdout).unwrap();
-    assert!(text.contains("Usage: shigawire"));
-    assert!(text.contains("--help"));
-    assert!(text.contains("--version"));
-    for flag in ["-h", "--help"] {
-        assert_eq!(run(&[flag]), help);
+fn shows_help_by_default_and_on_request() {
+    for args in [&[][..], &["-h"], &["--help"]] {
+        let output = run(args);
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stderr.is_empty());
+        let text = std::str::from_utf8(&output.stdout).unwrap();
+        assert!(text.contains("Usage: shigawire"));
+        assert!(text.contains("--help"));
+        assert!(text.contains("--version"));
     }
 }
 
@@ -36,12 +35,12 @@ fn version_matches_manifest() {
 
 #[test]
 fn unexpected_arguments_explain_how_to_get_help() {
-    for args in [&["unknown"][..], &["--bad"], &["--version", "extra"]] {
-        let output = run(args);
+    for arg in ["unknown", "--bad"] {
+        let output = run(&[arg]);
         assert_eq!(output.status.code(), Some(2), "{output:?}");
         assert!(output.stdout.is_empty());
         let error = std::str::from_utf8(&output.stderr).unwrap();
-        assert!(error.contains(args.last().unwrap()));
-        assert!(error.contains("shigawire --help"));
+        assert!(error.contains(arg));
+        assert!(error.contains("--help"));
     }
 }

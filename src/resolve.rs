@@ -31,6 +31,8 @@ fn unique_records<'a>(
 }
 
 #[allow(unexpected_cfgs)] // verus_keep_ghost is set only by the separate verification build.
+mod forget;
+#[allow(unexpected_cfgs)]
 mod supersession;
 use supersession::supersession;
 
@@ -75,51 +77,7 @@ pub fn resolve<'a>(
 ) -> Result<Resolution, ConflictingRecords> {
     let records = unique_records(records)?;
     let (mut visible, superseded) = supersession(&records);
-    let mut children: BTreeMap<RecordId, Vec<RecordId>> = BTreeMap::new();
-    let mut restored = BTreeSet::new();
-    for (&id, record) in &records {
-        match &record.entry().operation {
-            Operation::Remember { supersedes, .. } => {
-                for parent in supersedes {
-                    children.entry(*parent).or_default().push(id);
-                }
-            }
-            Operation::Restore { forgets } => restored.extend(forgets.iter().copied()),
-            Operation::Forget { .. } => {}
-        }
-    }
-
-    let mut pending = Vec::new();
-    for (&id, record) in &records {
-        if let Operation::Forget { memory } = record.entry().operation
-            && !restored.contains(&id)
-        {
-            pending.push(memory);
-        }
-    }
-
-    // Finish walking up before following any links down. A descendant may
-    // consolidate independent histories that the Forget did not target.
-    let mut hidden = BTreeSet::new();
-    while let Some(id) = pending.pop() {
-        if hidden.insert(id)
-            && let Some(record) = records.get(&id)
-            && let Operation::Remember { supersedes, .. } = &record.entry().operation
-        {
-            pending.extend(supersedes);
-        }
-    }
-    pending.extend(&hidden);
-    while let Some(id) = pending.pop() {
-        if let Some(next) = children.get(&id) {
-            for &child in next {
-                if hidden.insert(child) {
-                    pending.push(child);
-                }
-            }
-        }
-    }
-
+    let mut hidden = forget::suppression(&records);
     hidden.retain(|id| visible.contains(id) || superseded.contains(id));
     visible.retain(|id| !hidden.contains(id));
     Ok(Resolution {
@@ -352,6 +310,25 @@ mod tests {
 
         history.push(restore(8, &[4]));
         assert_eq!(resolve(history.iter().rev()).unwrap().visible, ids(&[1, 2]));
+    }
+
+    #[test]
+    fn delayed_siblings_stay_hidden_until_the_last_forget_is_restored() {
+        let mut history = vec![
+            remember(1, &[]),
+            forget(2, 1),
+            restore(3, &[2]),
+            forget(4, 1),
+        ];
+        assert_eq!(resolve(&history).unwrap().hidden, ids(&[1]));
+
+        history.extend([remember(5, &[1]), remember(6, &[1])]);
+        let delayed = resolve(&history).unwrap();
+        assert_eq!(delayed.hidden, ids(&[1, 5, 6]));
+        assert!(delayed.visible.is_empty());
+
+        history.push(restore(7, &[4]));
+        assert_eq!(resolve(history.iter().rev()).unwrap().visible, ids(&[5, 6]));
     }
 
     #[test]

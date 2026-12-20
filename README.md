@@ -27,8 +27,8 @@ export SHIGAWIRE_PASSWORD_FILE="$XDG_RUNTIME_DIR/shigawire-password"
   --authorization approved --source https://example.org/units --json < note.md
 ```
 
-Use `--` before text starting with a hyphen. Omit the argument to pipe
-UTF-8 Markdown (up to 1 MiB) verbatim. Use stdin
+Quote Markdown as one argument and put `--` before text starting with a hyphen.
+Omit the argument to pipe UTF-8 Markdown (up to 1 MiB) verbatim. Use stdin
 for private text and agent input. Arguments may appear in process listings
 and shell history. Scope defaults to global even inside a Git repository.
 Repeat `--project` for exact canonical project keys and `--source` for citations.

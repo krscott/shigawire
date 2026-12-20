@@ -14,8 +14,9 @@ pub struct ConflictingRecords {
 ///
 /// This computes supersession only. Tips are **not** safe for recall. Pass the
 /// full available history, including hidden and superseded records, and apply
-/// visibility rules to the resulting tips. Removing a correction from the
-/// input could otherwise resurrect the memory it replaced.
+/// visibility rules to the resulting tips using that full history. A Forget
+/// may target a superseded ancestor of a tip. Removing a correction from
+/// the input could resurrect the memory it replaced.
 ///
 /// Supersession is assumed to reference earlier memories. Missing targets are
 /// allowed. This does not validate chronology or target kinds across records:

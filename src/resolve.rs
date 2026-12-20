@@ -30,19 +30,15 @@ fn unique_records<'a>(
     Ok(by_id)
 }
 
-fn supersession(records: &BTreeMap<RecordId, &Record>) -> (BTreeSet<RecordId>, BTreeSet<RecordId>) {
-    let mut memories = BTreeSet::new();
-    let mut replaced = BTreeSet::new();
-    for (&id, record) in records {
-        if let Operation::Remember { supersedes, .. } = &record.entry().operation {
-            memories.insert(id);
-            replaced.extend(supersedes.iter().copied());
-        }
+#[allow(unexpected_cfgs)] // verus_keep_ghost is set only by the separate verification build.
+mod supersession;
+use supersession::supersession;
+
+fn parents(record: &Record) -> Option<&BTreeSet<RecordId>> {
+    match &record.entry().operation {
+        Operation::Remember { supersedes, .. } => Some(supersedes),
+        _ => None,
     }
-    let superseded = memories
-        .extract_if(.., |id| replaced.contains(id))
-        .collect();
-    (memories, superseded)
 }
 
 /// Classification of known Remember IDs. A memory can be both hidden and superseded.
@@ -204,6 +200,27 @@ mod tests {
         each_order(records, 0, &|order| {
             assert_eq!(&resolve(order.iter().copied()).unwrap().visible, expected);
         });
+    }
+
+    #[test]
+    fn supersession_counts_only_remembers_before_forgetting() {
+        let left = remember(2, &[1]);
+        let right = remember(3, &[1]);
+        let merged = remember(4, &[2, 3]);
+        let f = forget(5, 2);
+        let r = restore(6, &[5]);
+        let check = |order: &[&Record], tips, replaced| {
+            let records = unique_records(order.iter().copied()).unwrap();
+            assert_eq!(supersession(&records), (tips, replaced));
+        };
+
+        // A missing parent contributes no output ID. Forget does not hide a tip yet.
+        check(&[&left, &f, &right, &left], ids(&[2, 3]), ids(&[]));
+        check(
+            &[&r, &merged, &right, &f, &left, &merged],
+            ids(&[4]),
+            ids(&[2, 3]),
+        );
     }
 
     #[test]

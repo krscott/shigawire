@@ -183,22 +183,21 @@ fn local_storage() {
 
     let feed = database("feed");
     let limit = 2.try_into().unwrap();
-    let mut checkpoint = Checkpoint::default();
     let mut delivered = Vec::new();
-    let next = |checkpoint: &mut Checkpoint, out: &mut Vec<Record>| {
+    let next = |checkpoint: &Checkpoint, out: &mut Vec<Record>| {
         feed.read_changes(checkpoint, limit, |record| {
             out.push(record);
             Ok::<_, Error>(())
         })
         .unwrap()
     };
-    assert_eq!(next(&mut checkpoint, &mut delivered), 0);
+    let (count, start) = next(&Checkpoint::default(), &mut delivered);
+    assert_eq!(count, 0);
     for record in &records {
         feed.create(record).unwrap();
     }
-    let start = checkpoint.clone();
     let mut calls = 0;
-    let stopped = feed.read_changes(&mut checkpoint, limit, |_| {
+    let stopped = feed.read_changes(&start, limit, |_| {
         calls += 1;
         if calls == 2 {
             Err(Error::Unconfirmed)
@@ -207,26 +206,25 @@ fn local_storage() {
         }
     });
     assert!(matches!(stopped, Err(Error::Unconfirmed)));
-    assert!(checkpoint == start);
-
-    assert_eq!(next(&mut checkpoint, &mut delivered), 2);
+    let (count, checkpoint) = next(&start, &mut delivered);
+    assert_eq!(count, 2);
     let mut resumed = serde_json::from_value(json!(checkpoint)).unwrap();
-    assert_eq!(next(&mut resumed, &mut delivered), 2);
-    assert_eq!(next(&mut resumed, &mut delivered), 1);
-    assert_eq!(next(&mut resumed, &mut delivered), 0);
+    for expected in [2, 1, 0] {
+        let (count, checkpoint) = next(&resumed, &mut delivered);
+        assert_eq!(count, expected);
+        resumed = checkpoint;
+    }
     assert_eq!(delivered.len(), records.len());
     assert!(records.iter().all(|r| delivered.contains(r)));
 
     feed.create(&large).unwrap();
     delivered.clear();
-    assert_eq!(next(&mut resumed, &mut delivered), 1);
+    let (count, resumed) = next(&resumed, &mut delivered);
+    assert_eq!(count, 1);
     assert!(delivered == [large]);
 
-    let rejected = |db: &Database, checkpoint: &mut Checkpoint| {
-        let before = checkpoint.clone();
-        let result = db.read_changes::<Error>(checkpoint, limit, |_| panic!("invalid delivery"));
-        assert!(*checkpoint == before);
-        result.unwrap_err()
+    let poll_invalid = |db: &Database, checkpoint: &Checkpoint| {
+        db.read_changes::<Error>(checkpoint, limit, |_| panic!("invalid delivery"))
     };
     let mut unknown = json!(first);
     let unknown_id = Uuid::new_v4();
@@ -234,15 +232,15 @@ fn local_storage() {
     unknown["version"] = json!("future");
     put(&format!("feed/{unknown_id}"), json!({"record":unknown}));
     assert!(matches!(
-        rejected(&feed, &mut resumed),
-        Error::InvalidDocument
+        poll_invalid(&feed, &resumed),
+        Err(Error::InvalidDocument)
     ));
 
     let foreign = database("foreign");
     put("foreign/unrecognized", json!({"record":first}));
     assert!(matches!(
-        rejected(&foreign, &mut Checkpoint::default()),
-        Error::InvalidDocument
+        poll_invalid(&foreign, &Checkpoint::default()),
+        Err(Error::InvalidDocument)
     ));
 
     let deleted = database("deleted");
@@ -251,8 +249,8 @@ fn local_storage() {
     put(&deleted_path, json!({"_rev":rev,"_deleted":true}));
     assert!(matches!(deleted.create(fourth), Err(Error::Conflict)));
     assert!(matches!(
-        rejected(&deleted, &mut Checkpoint::default()),
-        Error::Conflict
+        poll_invalid(&deleted, &Checkpoint::default()),
+        Err(Error::Conflict)
     ));
 
     let conflicts = database("conflicts");
@@ -263,8 +261,8 @@ fn local_storage() {
         );
     }
     assert!(matches!(
-        rejected(&conflicts, &mut Checkpoint::default()),
-        Error::Conflict
+        poll_invalid(&conflicts, &Checkpoint::default()),
+        Err(Error::Conflict)
     ));
 
     for rev in ["1-aaaa", "1-bbbb"] {
@@ -277,8 +275,8 @@ fn local_storage() {
 
     let missing = Database::new(&format!("{url}/absent"), "writer", &file).unwrap();
     assert!(matches!(
-        rejected(&missing, &mut resumed),
-        Error::Http(StatusCode::NOT_FOUND)
+        poll_invalid(&missing, &resumed),
+        Err(Error::Http(StatusCode::NOT_FOUND))
     ));
     assert!(matches!(
         missing.read(id),
@@ -288,7 +286,7 @@ fn local_storage() {
     let wrong = Database::new(&format!("{url}/notes"), "writer", &file).unwrap();
     assert!(matches!(wrong.read(id), Err(Error::AccessDenied)));
     assert!(matches!(
-        rejected(&wrong, &mut resumed),
-        Error::AccessDenied
+        poll_invalid(&wrong, &resumed),
+        Err(Error::AccessDenied)
     ));
 }

@@ -231,7 +231,8 @@ impl Database {
         }
     }
 
-    /// Process one normal (non-waiting) page and return the number of rows.
+    /// Process one normal (non-waiting) page and return the row count and
+    /// next checkpoint.
     /// Call again until zero rows are returned, or stop at your own budget.
     /// Zero means this poll found nothing. The feed is neither a snapshot
     /// nor a history of every revision, and concurrent writes can keep it busy.
@@ -240,29 +241,32 @@ impl Database {
     /// of document sizes across the page. Physical deletions and conflicts
     /// fail the page. Logical Forget operations are delivered like any record.
     ///
-    /// Only after every callback succeeds is the checkpoint replaced with
-    /// CouchDB's last_seq (including on empty pages). On any error retry
-    /// from the unchanged checkpoint. Earlier callbacks may run again, so
-    /// make effects idempotent by record ID or roll them back on failure.
-    /// Save the checkpoint atomically with or after committing the effects.
-    /// If the commit can fail after this call, pass a clone and adopt its
-    /// new position only when the commit succeeds.
+    /// Returns CouchDB's last_seq only after every callback succeeds, including
+    /// on empty pages. Save it atomically with or after committing the effects.
+    /// On any failure retry from the previous checkpoint. Earlier callbacks
+    /// may run again, so make effects idempotent by record ID or roll them back.
     ///
     /// ```
     /// # use shigawire::storage::{Checkpoint, Database, Error};
-    /// # fn poll(db: &Database, checkpoint: &mut Checkpoint) -> Result<(), Error> {
+    /// # fn poll(db: &Database, mut checkpoint: Checkpoint) -> Result<(), Error> {
     /// # fn apply(record: shigawire::Record) -> Result<(), Error> { Ok(()) }
+    /// # fn commit(position: &Checkpoint) -> Result<(), Error> { Ok(()) }
     /// let limit = 32.try_into().unwrap();
-    /// while db.read_changes(checkpoint, limit, apply)? != 0 {}
+    /// loop {
+    ///     let (count, next) = db.read_changes(&checkpoint, limit, apply)?;
+    ///     commit(&next)?;
+    ///     checkpoint = next;
+    ///     if count == 0 { break; }
+    /// }
     /// # Ok(())
     /// # }
     /// ```
     pub fn read_changes<E: From<Error>>(
         &self,
-        checkpoint: &mut Checkpoint,
+        checkpoint: &Checkpoint,
         limit: NonZeroU8,
         mut process: impl FnMut(Record) -> Result<(), E>,
-    ) -> Result<usize, E> {
+    ) -> Result<(usize, Checkpoint), E> {
         let page = self.changes_page(checkpoint, limit)?;
         let count = page.results.len();
         for change in page.results {
@@ -287,8 +291,7 @@ impl Database {
             }
             process(doc.record)?;
         }
-        *checkpoint = page.last_seq;
-        Ok(count)
+        Ok((count, page.last_seq))
     }
 
     fn changes_page(&self, since: &Checkpoint, limit: NonZeroU8) -> Result<Page, Error> {

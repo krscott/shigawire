@@ -152,8 +152,18 @@ fn local_storage() {
     ));
     let mut invalid = json!(third);
     invalid["operation"]["remember"]["markdown"] = json!(" ");
-    put(&path(third), json!({"record":invalid}));
+    let rev = put(&path(third), json!({"record":invalid}))["rev"].clone();
     assert!(matches!(db.create(third), Err(Error::InvalidDocument)));
+    put(&path(third), json!({"_rev":rev, "record":third}));
+    assert!(matches!(db.create(third), Err(Error::Conflict)));
+
+    // Escaping can take a valid CouchDB document past ureq's 10 MiB default.
+    let mut large = json!(third);
+    large["id"] = json!(Uuid::new_v4());
+    large["operation"]["remember"]["markdown"] = json!("\\".repeat(5_300_000));
+    let large = serde_json::from_value(large).unwrap();
+    db.create(&large).unwrap();
+    db.create(&large).unwrap();
 
     let rev = put(&path(fourth), json!({"record":fourth}))["rev"].clone();
     put(&path(fourth), json!({"_rev":rev,"_deleted":true}));

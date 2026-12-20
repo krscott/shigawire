@@ -11,6 +11,11 @@ use ureq::{Agent, http::StatusCode};
 
 use crate::{Record, RecordId};
 
+// A byte of CouchDB's default 8 MB document allowance can take six bytes
+// in JSON (e.g. a control character). Leave extra room for response metadata.
+const MAX_CREATE_BYTES: usize = 6 * 8_000_000;
+const MAX_RESPONSE_BYTES: u64 = 64 * 1024 * 1024;
+
 pub struct Database {
     agent: Agent,
     url: String,
@@ -25,15 +30,17 @@ pub enum Error {
     PasswordFile(io::ErrorKind),
     #[error("expected a nonempty CouchDB username without ':' and a single-line password")]
     Credentials,
-    #[error("CouchDB request failed, check the local service and retry with the same record ID")]
+    #[error("CouchDB request failed, check the local service and retry with the same record")]
     Transport,
+    #[error("document exceeds the CouchDB or client size limit")]
+    TooLarge,
     #[error("CouchDB rejected access, check the account, password and database permissions")]
     AccessDenied,
     #[error("CouchDB returned HTTP {0}")]
     Http(StatusCode),
     #[error("invalid or incompatible CouchDB document or mismatched record ID")]
     InvalidDocument,
-    #[error("record ID already used by different, deleted or conflicting data")]
+    #[error("record ID already used by different, edited, deleted or conflicting data")]
     Conflict,
     #[error("unconfirmed CouchDB write, retry with the same record")]
     Unconfirmed,
@@ -41,8 +48,11 @@ pub enum Error {
 
 // Transport errors may contain server text or JSON values.
 impl From<ureq::Error> for Error {
-    fn from(_: ureq::Error) -> Self {
-        Self::Transport
+    fn from(error: ureq::Error) -> Self {
+        match error {
+            ureq::Error::BodyExceedsLimit(_) => Self::TooLarge,
+            _ => Self::Transport,
+        }
     }
 }
 
@@ -131,13 +141,20 @@ impl Database {
             .call()?;
         match response.status() {
             StatusCode::OK => {
-                let doc: Document = serde_json::from_slice(&response.body_mut().read_to_vec()?)
-                    .map_err(|_| Error::InvalidDocument)?;
-                if !doc._conflicts.is_empty() || !doc._deleted_conflicts.is_empty() {
+                let body = response
+                    .body_mut()
+                    .with_config()
+                    .limit(MAX_RESPONSE_BYTES)
+                    .read_to_vec()?;
+                let doc: Document =
+                    serde_json::from_slice(&body).map_err(|_| Error::InvalidDocument)?;
+                if !doc._rev.starts_with("1-")
+                    || !doc._conflicts.is_empty()
+                    || !doc._deleted_conflicts.is_empty()
+                {
                     return Err(Error::Conflict);
                 }
-                if doc._id != id.0.to_string() || doc.record.entry().id != id || doc._rev.is_empty()
-                {
+                if doc._id != id.0.to_string() || doc.record.entry().id != id {
                     return Err(Error::InvalidDocument);
                 }
                 Ok(Some(doc.record))
@@ -161,6 +178,7 @@ impl Database {
 
     /// Return success on local creation or an identical record already present.
     /// After an ambiguous failure, retry with the original record, including its ID.
+    /// New documents must fit in 48 MB of JSON and within the server's own limit.
     pub fn create(&self, record: &Record) -> Result<(), Error> {
         let id = record.entry().id;
         // CouchDB accepts a revisionless PUT over a tombstone. Check first,
@@ -168,12 +186,16 @@ impl Database {
         if let Some(existing) = self.read(id)? {
             return compare(&existing, record);
         }
+        let body = serde_json::to_vec(&Create { record }).expect("records serialize as JSON");
+        if body.len() > MAX_CREATE_BYTES {
+            return Err(Error::TooLarge);
+        }
         let mut response = self
             .agent
             .put(format!("{}/{}", self.url, id.0))
             .header("Authorization", &self.authorization)
             .content_type("application/json")
-            .send(serde_json::to_vec(&Create { record }).expect("records serialize as JSON"))?;
+            .send(body)?;
         match response.status() {
             StatusCode::CREATED => {
                 let ack: Acknowledgement =
@@ -203,6 +225,7 @@ fn compare(existing: &Record, record: &Record) -> Result<(), Error> {
 fn http_error(status: StatusCode) -> Error {
     match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Error::AccessDenied,
+        StatusCode::PAYLOAD_TOO_LARGE => Error::TooLarge,
         _ => Error::Http(status),
     }
 }

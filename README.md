@@ -26,3 +26,8 @@ Install the formatting hook with `just install-hooks`. It formats fully staged
 files and leaves partially staged files alone.
 
 Update dependencies with `nix flake update`.
+
+## License
+
+Shigawire is licensed under the [GNU General Public License, version 3 or later](LICENSE)
+(`GPL-3.0-or-later`).

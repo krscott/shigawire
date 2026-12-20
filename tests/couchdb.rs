@@ -13,7 +13,7 @@ use base64::prelude::*;
 use serde_json::{Value, json};
 use shigawire::{
     Record,
-    storage::{Database, Error},
+    storage::{Checkpoint, Database, Error},
 };
 use ureq::{Agent, http::StatusCode};
 use uuid::Uuid;
@@ -130,15 +130,21 @@ fn local_storage() {
     let password = Uuid::new_v4().to_string();
     let file = dir.path().join("password");
     fs::write(&file, &password).unwrap();
-    put("notes", json!({}));
     put(
         "_users/org.couchdb.user:writer",
         json!({
             "type":"user", "name":"writer", "roles":[], "password":password
         }),
     );
-    put("notes/_security", json!({"members":{"names":["writer"]}}));
-    let db = Database::new(&format!("{url}/notes"), "writer", &file).unwrap();
+    let database = |name: &str| {
+        put(name, json!({}));
+        put(
+            &format!("{name}/_security"),
+            json!({"members":{"names":["writer"]}}),
+        );
+        Database::new(&format!("{url}/{name}"), "writer", &file).unwrap()
+    };
+    let db = database("notes");
     let records: Vec<Record> =
         serde_json::from_str(include_str!("../src/fixtures/v1.json")).unwrap();
     let [first, second, third, fourth, fifth] = records.as_slice() else {
@@ -175,9 +181,89 @@ fn local_storage() {
     db.create(&large).unwrap();
     db.create(&large).unwrap();
 
-    let rev = put(&path(fourth), json!({"record":fourth}))["rev"].clone();
-    put(&path(fourth), json!({"_rev":rev,"_deleted":true}));
-    assert!(matches!(db.create(fourth), Err(Error::Conflict)));
+    let feed = database("feed");
+    let limit = 2.try_into().unwrap();
+    let mut delivered = Vec::new();
+    let next = |checkpoint: &Checkpoint, out: &mut Vec<Record>| {
+        feed.read_changes(checkpoint, limit, |record| {
+            out.push(record);
+            Ok::<_, Error>(())
+        })
+        .unwrap()
+    };
+    let (count, start) = next(&Checkpoint::default(), &mut delivered);
+    assert_eq!(count, 0);
+    for record in &records {
+        feed.create(record).unwrap();
+    }
+    let mut calls = 0;
+    let stopped = feed.read_changes(&start, limit, |_| {
+        calls += 1;
+        if calls == 2 {
+            Err(Error::Unconfirmed)
+        } else {
+            Ok(())
+        }
+    });
+    assert!(matches!(stopped, Err(Error::Unconfirmed)));
+    let (count, checkpoint) = next(&start, &mut delivered);
+    assert_eq!(count, 2);
+    let mut resumed = serde_json::from_value(json!(checkpoint)).unwrap();
+    for expected in [2, 1, 0] {
+        let (count, checkpoint) = next(&resumed, &mut delivered);
+        assert_eq!(count, expected);
+        resumed = checkpoint;
+    }
+    assert_eq!(delivered.len(), records.len());
+    assert!(records.iter().all(|r| delivered.contains(r)));
+
+    feed.create(&large).unwrap();
+    delivered.clear();
+    let (count, resumed) = next(&resumed, &mut delivered);
+    assert_eq!(count, 1);
+    assert!(delivered == [large]);
+
+    let poll_invalid = |db: &Database, checkpoint: &Checkpoint| {
+        db.read_changes::<Error>(checkpoint, limit, |_| panic!("invalid delivery"))
+    };
+    let mut unknown = json!(first);
+    let unknown_id = Uuid::new_v4();
+    unknown["id"] = json!(unknown_id);
+    unknown["version"] = json!("future");
+    put(&format!("feed/{unknown_id}"), json!({"record":unknown}));
+    assert!(matches!(
+        poll_invalid(&feed, &resumed),
+        Err(Error::InvalidDocument)
+    ));
+
+    let foreign = database("foreign");
+    put("foreign/unrecognized", json!({"record":first}));
+    assert!(matches!(
+        poll_invalid(&foreign, &Checkpoint::default()),
+        Err(Error::InvalidDocument)
+    ));
+
+    let deleted = database("deleted");
+    let deleted_path = format!("deleted/{}", fourth.entry().id.0);
+    let rev = put(&deleted_path, json!({"record":fourth}))["rev"].clone();
+    put(&deleted_path, json!({"_rev":rev,"_deleted":true}));
+    assert!(matches!(deleted.create(fourth), Err(Error::Conflict)));
+    assert!(matches!(
+        poll_invalid(&deleted, &Checkpoint::default()),
+        Err(Error::Conflict)
+    ));
+
+    let conflicts = database("conflicts");
+    for (rev, deleted) in [("1-aaaa", false), ("1-bbbb", true)] {
+        put(
+            &format!("conflicts/{}?new_edits=false", id.0),
+            json!({"_rev":rev, "_deleted":deleted, "record":first}),
+        );
+    }
+    assert!(matches!(
+        poll_invalid(&conflicts, &Checkpoint::default()),
+        Err(Error::Conflict)
+    ));
 
     for rev in ["1-aaaa", "1-bbbb"] {
         put(
@@ -189,10 +275,18 @@ fn local_storage() {
 
     let missing = Database::new(&format!("{url}/absent"), "writer", &file).unwrap();
     assert!(matches!(
+        poll_invalid(&missing, &resumed),
+        Err(Error::Http(StatusCode::NOT_FOUND))
+    ));
+    assert!(matches!(
         missing.read(id),
         Err(Error::Http(StatusCode::NOT_FOUND))
     ));
     fs::write(&file, Uuid::new_v4().to_string()).unwrap();
     let wrong = Database::new(&format!("{url}/notes"), "writer", &file).unwrap();
     assert!(matches!(wrong.read(id), Err(Error::AccessDenied)));
+    assert!(matches!(
+        poll_invalid(&wrong, &resumed),
+        Err(Error::AccessDenied)
+    ));
 }

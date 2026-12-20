@@ -3,7 +3,7 @@
 //! The document ID is the canonical UUID of that record. All writers must
 //! treat documents as immutable, including never deleting them.
 
-use std::{fs, io, path::Path, time::Duration};
+use std::{fs, io, num::NonZeroU8, path::Path, time::Duration};
 
 use base64::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,35 @@ pub struct Database {
     authorization: String,
 }
 
+/// Opaque position in one CouchDB 3.x database's changes feed.
+///
+/// Start with `Checkpoint::default()`. Only restore checkpoints saved for
+/// the same database and consumer state. Rebuild from scratch after replacing,
+/// restoring or purging the database. Tokens are limited to 16 KiB.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Checkpoint(String);
+
+impl TryFrom<String> for Checkpoint {
+    type Error = Error;
+
+    fn try_from(token: String) -> Result<Self, Error> {
+        // "now" is an instruction to skip existing rows, never a saved position.
+        // Allow for 3x percent encoding plus the path and other parameters
+        // below the HTTP client's 65,534-byte path and query limit.
+        if token.is_empty() || token == "now" || token.len() > 16 * 1024 {
+            return Err(Error::InvalidChanges);
+        }
+        Ok(Self(token))
+    }
+}
+
+impl Default for Checkpoint {
+    fn default() -> Self {
+        Self("0".into())
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("expected http://127.0.0.1:<port>/<database> with a valid local database name")]
@@ -30,7 +59,7 @@ pub enum Error {
     PasswordFile(io::ErrorKind),
     #[error("expected a nonempty CouchDB username without ':' and a single-line password")]
     Credentials,
-    #[error("CouchDB request failed, check the local service and retry with the same record")]
+    #[error("CouchDB request failed, check the local service and retry the same operation")]
     Transport,
     #[error("document exceeds the CouchDB or client size limit")]
     TooLarge,
@@ -40,6 +69,8 @@ pub enum Error {
     Http(StatusCode),
     #[error("invalid or incompatible CouchDB document or mismatched record ID")]
     InvalidDocument,
+    #[error("invalid CouchDB changes response or checkpoint")]
+    InvalidChanges,
     #[error("record ID already used by different, edited, deleted or conflicting data")]
     Conflict,
     #[error("unconfirmed CouchDB write, retry with the same record")]
@@ -66,6 +97,26 @@ struct Document {
     #[serde(default)]
     _deleted_conflicts: Vec<String>,
     record: Record,
+}
+
+#[derive(Deserialize)]
+struct Page {
+    results: Vec<Change>,
+    last_seq: Checkpoint,
+    pending: u64,
+}
+
+#[derive(Deserialize)]
+struct Change {
+    id: String,
+    #[serde(default)]
+    deleted: bool,
+    changes: Vec<Leaf>,
+}
+
+#[derive(Deserialize)]
+struct Leaf {
+    rev: String,
 }
 
 #[derive(Deserialize)]
@@ -131,6 +182,10 @@ impl Database {
 
     /// Only a missing document yields `None`. A missing database is an error.
     pub fn read(&self, id: RecordId) -> Result<Option<Record>, Error> {
+        Ok(self.document(id)?.map(|doc| doc.record))
+    }
+
+    fn document(&self, id: RecordId) -> Result<Option<Document>, Error> {
         let mut response = self
             .agent
             .get(format!(
@@ -157,7 +212,7 @@ impl Database {
                 if doc._id != id.0.to_string() || doc.record.entry().id != id {
                     return Err(Error::InvalidDocument);
                 }
-                Ok(Some(doc.record))
+                Ok(Some(doc))
             }
             StatusCode::NOT_FOUND => {
                 if let Ok(body) =
@@ -174,6 +229,92 @@ impl Database {
             }
             status => Err(http_error(status)),
         }
+    }
+
+    /// Process one normal (non-waiting) page and return the row count and
+    /// next checkpoint.
+    /// Call again until zero rows are returned, or stop at your own budget.
+    /// Zero means this poll found nothing. The feed is neither a snapshot
+    /// nor a history of every revision, and concurrent writes can keep it busy.
+    ///
+    /// Each row gets a separate validated read to bound memory independently
+    /// of document sizes across the page. Physical deletions and conflicts
+    /// fail the page. Logical Forget operations are delivered like any record.
+    ///
+    /// Returns CouchDB's last_seq only after every callback succeeds, including
+    /// on empty pages. Save it atomically with or after committing the effects.
+    /// On any failure retry from the previous checkpoint. Earlier callbacks
+    /// may run again, so make effects idempotent by record ID or roll them back.
+    ///
+    /// ```
+    /// # use shigawire::storage::{Checkpoint, Database, Error};
+    /// # fn poll(db: &Database, mut checkpoint: Checkpoint) -> Result<(), Error> {
+    /// # fn apply(record: shigawire::Record) -> Result<(), Error> { Ok(()) }
+    /// # fn commit(position: &Checkpoint) -> Result<(), Error> { Ok(()) }
+    /// let limit = 32.try_into().unwrap();
+    /// loop {
+    ///     let (count, next) = db.read_changes(&checkpoint, limit, apply)?;
+    ///     commit(&next)?;
+    ///     checkpoint = next;
+    ///     if count == 0 { break; }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn read_changes<E: From<Error>>(
+        &self,
+        checkpoint: &Checkpoint,
+        limit: NonZeroU8,
+        mut process: impl FnMut(Record) -> Result<(), E>,
+    ) -> Result<(usize, Checkpoint), E> {
+        let page = self.changes_page(checkpoint, limit)?;
+        let count = page.results.len();
+        for change in page.results {
+            let [leaf] = change.changes.as_slice() else {
+                return Err(Error::Conflict.into());
+            };
+            if change.deleted {
+                return Err(Error::Conflict.into());
+            }
+            let id = change
+                .id
+                .parse()
+                .ok()
+                .and_then(uuid::NonNilUuid::new)
+                .ok_or(Error::InvalidDocument)?;
+            if id.to_string() != change.id {
+                return Err(Error::InvalidDocument.into());
+            }
+            let doc = self.document(RecordId(id))?.ok_or(Error::Conflict)?;
+            if doc._rev != leaf.rev {
+                return Err(Error::Conflict.into());
+            }
+            process(doc.record)?;
+        }
+        Ok((count, page.last_seq))
+    }
+
+    fn changes_page(&self, since: &Checkpoint, limit: NonZeroU8) -> Result<Page, Error> {
+        let mut response = self
+            .agent
+            .get(format!("{}/_changes", self.url))
+            .query("style", "all_docs")
+            .query("since", &since.0)
+            .query("limit", limit.to_string())
+            .header("Authorization", &self.authorization)
+            .call()?;
+        if response.status() != StatusCode::OK {
+            return Err(http_error(response.status()));
+        }
+        let page: Page = serde_json::from_slice(&response.body_mut().read_to_vec()?)
+            .map_err(|_| Error::InvalidChanges)?;
+        if page.results.len() > usize::from(limit.get())
+            || (page.results.is_empty() && page.pending != 0)
+            || (!page.results.is_empty() && page.last_seq == *since)
+        {
+            return Err(Error::InvalidChanges);
+        }
+        Ok(page)
     }
 
     /// Return success on local creation or an identical record already present.
@@ -233,6 +374,21 @@ fn http_error(status: StatusCode) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checkpoints_preserve_opaque_positions_and_reject_skip_instructions() {
+        let token = r#""opaque+/=&?""#;
+        let checkpoint: Checkpoint = serde_json::from_str(token).unwrap();
+        assert_eq!(serde_json::to_string(&checkpoint).unwrap(), token);
+        for invalid in [r#""""#, r#""now""#, "null", "42"] {
+            assert!(serde_json::from_str::<Checkpoint>(invalid).is_err());
+        }
+        let mut token = "+".repeat(16 * 1024);
+        assert!(Checkpoint::try_from(token.clone()).is_ok());
+        token.push('+');
+        let page = serde_json::json!({"last_seq": token, "results": [], "pending": 0});
+        assert!(serde_json::from_value::<Page>(page).is_err());
+    }
 
     #[test]
     fn rejects_nonlocal_and_ambiguous_endpoints_before_reading_credentials() {

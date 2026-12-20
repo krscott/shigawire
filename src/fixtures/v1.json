@@ -82,7 +82,8 @@
     "capture": {
       "activity_id": "10000000-0000-4000-8000-000000000001",
       "captured_at_ms": 1700000000000,
-      "authorization": "requested"
+      "authorization": "requested",
+      "sources": [{ "reference": "https://example.org/docs/units" }]
     },
     "operation": {
       "remember": {

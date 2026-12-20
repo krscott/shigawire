@@ -68,8 +68,13 @@ pub struct Source {
     pub t3_environment: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub t3_thread: Option<String>,
+    /// Identifies a specific message or session item.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_id: Option<String>,
+    /// Standalone citation for a web page, pull request, issue or document.
+    /// Stored as nonblank text without parsing or fetching it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,6 +185,7 @@ impl Source {
             &self.t3_environment,
             &self.t3_thread,
             &self.item_id,
+            &self.reference,
         ];
         if fields.iter().all(|field| field.is_none()) {
             return Err("source requires at least one field");

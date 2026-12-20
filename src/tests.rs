@@ -66,6 +66,11 @@ fn reject_invalid_records_and_unknown_semantics() {
         ("/capture/authorization", json!("implicit")),
         ("/capture/sources", json!([{}])),
         ("/capture/sources", json!([{"model":" "} ])),
+        ("/capture/sources", json!([{"reference": ""}])),
+        (
+            "/capture/sources",
+            json!([{"item_id": "example-item", "reference": " \t"}]),
+        ),
         ("/operation", json!({"erase": {"memory": records[4]["id"]}})),
         ("/operation", json!({"forget":{"memory":id}})),
         ("/operation", json!({"restore":{"forgets":[id]}})),

@@ -84,9 +84,9 @@ just check
 builds and smoke-tests the Nix package. Formatting and shell checks cover
 tracked files, so stage new files to include them.
 
-Run the storage integration test separately with a disposable, loopback-only
-CouchDB server. It creates temporary credentials and data and needs no existing
-server.
+Run the storage and CLI integration test separately with Git on `PATH`.
+It starts a disposable, loopback-only CouchDB server and creates temporary
+credentials, data and a Git repository.
 
 ```sh
 nix develop .#couchdb -c cargo test --locked --test couchdb -- --ignored

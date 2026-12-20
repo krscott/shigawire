@@ -1,0 +1,95 @@
+[
+  {
+    "version": "v1",
+    "id": "00000000-0000-4000-8000-000000000005",
+    "capture": {
+      "activity_id": "10000000-0000-4000-8000-000000000004",
+      "captured_at_ms": 1700000003000,
+      "authorization": "requested"
+    },
+    "operation": {
+      "restore": {
+        "forgets": [
+          "00000000-0000-4000-8000-000000000004",
+          "00000000-0000-4000-8000-000000000006"
+        ]
+      }
+    }
+  },
+  {
+    "version": "v1",
+    "id": "00000000-0000-4000-8000-000000000004",
+    "capture": {
+      "activity_id": "10000000-0000-4000-8000-000000000003",
+      "captured_at_ms": 1700000002000,
+      "authorization": "requested"
+    },
+    "operation": {
+      "forget": { "memory": "00000000-0000-4000-8000-000000000001" }
+    }
+  },
+  {
+    "version": "v1",
+    "id": "00000000-0000-4000-8000-000000000003",
+    "capture": {
+      "activity_id": "10000000-0000-4000-8000-000000000002",
+      "captured_at_ms": 1700000001000,
+      "authorization": "approved",
+      "sources": [
+        {
+          "machine": "example-machine",
+          "harness": "example-harness",
+          "model": "example-model",
+          "native_session": "example-session",
+          "t3_environment": "example-environment",
+          "t3_thread": "example-thread",
+          "item_id": "example-item"
+        },
+        { "item_id": "another-item" }
+      ]
+    },
+    "operation": {
+      "remember": {
+        "markdown": "Use **metric** units for all drawings.\n",
+        "author": "agent_inference",
+        "scope": { "projects": ["example.org/team/atlas", "example.org/team/maps"] },
+        "supersedes": [
+          "00000000-0000-4000-8000-000000000001",
+          "00000000-0000-4000-8000-000000000002"
+        ]
+      }
+    }
+  },
+  {
+    "version": "v1",
+    "id": "00000000-0000-4000-8000-000000000002",
+    "capture": {
+      "activity_id": "10000000-0000-4000-8000-000000000001",
+      "captured_at_ms": 1700000000000,
+      "authorization": "requested"
+    },
+    "operation": {
+      "remember": {
+        "markdown": "Use kilometres for distances.",
+        "author": "agent",
+        "scope": "global"
+      }
+    }
+  },
+  {
+    "version": "v1",
+    "id": "00000000-0000-4000-8000-000000000001",
+    "capture": {
+      "activity_id": "10000000-0000-4000-8000-000000000001",
+      "captured_at_ms": 1700000000000,
+      "authorization": "requested"
+    },
+    "operation": {
+      "remember": {
+        "markdown": "Use metres for heights.",
+        "author": "user",
+        "scope": "global"
+      }
+    }
+  }
+]

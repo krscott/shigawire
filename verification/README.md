@@ -32,10 +32,11 @@ Forgetting C covers both inputs. A delayed or concurrent correction is
 covered whenever its link into a hidden history is present on recomputation.
 
 [The harness](lib.rs) calls the production loops on two deduplicated maps.
-Equal sets of delivered (ID, record) pairs give equal suppression sets
-`H`, regardless of order or repetition. It checks the final filters as set
-operations. Reported hidden IDs are `H ∩ K`, visible IDs are `(K − P) − H`,
-and superseded IDs remain `K ∩ P`.
+It compares delivered operations by ID, kind and referenced IDs, ignoring
+the insertion order of parent and Restore sets. Equal deliveries give equal
+suppression sets `H`, regardless of order or repetition. It checks the final
+filters as set operations. Reported hidden IDs are `H ∩ K`, visible IDs are
+`(K − P) − H`, and superseded IDs remain `K ∩ P`.
 
 The proof assumes well-formed trees, one immutable payload per ID and
 faithful deduplication. It models IDs as `u128` and retains only the operation

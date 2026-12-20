@@ -47,10 +47,26 @@ spec fn valid(records: &BTreeMap<RecordId, &Record>) -> bool {
         ==> btree_set_wf(&p.1.operation->Restore_forgets)
 }
 
+// Compare the referenced IDs independently of each BTreeSet's representation.
+enum Delivery {
+    Remember(RecordId, Ids),
+    Forget(RecordId, RecordId),
+    Restore(RecordId, Ids),
+}
+
+spec fn deliveries(pairs: Set<Pair>) -> Set<Delivery> {
+    pairs.map(|p: Pair| match p.1.operation {
+        Operation::Remember { supersedes } => Delivery::Remember(p.0, supersedes@),
+        Operation::Forget { memory } => Delivery::Forget(p.0, memory),
+        Operation::Restore { forgets } => Delivery::Restore(p.0, forgets@),
+    })
+}
+
 spec fn memories(pairs: Set<Pair>) -> Set<Memory> {
-    pairs.filter_map(|p: Pair| if p.1.operation is Remember {
-        Some((p.0, p.1.operation->Remember_supersedes@))
-    } else { None })
+    deliveries(pairs).filter_map(|d: Delivery| match d {
+        Delivery::Remember(id, ids) => Some((id, ids)),
+        _ => None,
+    })
 }
 
 spec fn known(pairs: Set<Pair>) -> Set<RecordId> {
@@ -81,15 +97,17 @@ fn same_deliveries(
 }
 
 spec fn restored(pairs: Set<Pair>) -> Ids {
-    pairs.filter_map(|p: Pair| if p.1.operation is Restore {
-        Some(p.1.operation->Restore_forgets@)
-    } else { None }).flatten()
+    deliveries(pairs).filter_map(|d: Delivery| match d {
+        Delivery::Restore(_, ids) => Some(ids),
+        _ => None,
+    }).flatten()
 }
 
 spec fn targets(pairs: Set<Pair>, cancelled: Ids) -> Ids {
-    pairs.filter_map(|p: Pair| if p.1.operation is Forget && !cancelled.contains(p.0) {
-        Some(p.1.operation->Forget_memory)
-    } else { None })
+    deliveries(pairs).filter_map(|d: Delivery| match d {
+        Delivery::Forget(id, memory) if !cancelled.contains(id) => Some(memory),
+        _ => None,
+    })
 }
 
 proof fn advance_ids(history: Seq<&RecordId>, id: &RecordId)
@@ -183,9 +201,7 @@ proof fn step(start: Ids, links: Links, found: Ids, done: Ids, id: RecordId, nex
 }
 
 spec fn reverse(pairs: Set<Pair>) -> Links {
-    |id| pairs.filter_map(|p: Pair| if p.1.operation is Remember && p.1.operation->Remember_supersedes@.contains(id) {
-        Some(p.0)
-    } else { None })
+    |id| memories(pairs).filter_map(|m: Memory| if m.1.contains(id) { Some(m.0) } else { None })
 }
 
 spec fn add_edges(links: Links, parents: Ids, child: RecordId) -> Links {
@@ -208,13 +224,13 @@ proof fn unique(start: Ids, links: Links, a: Ids, b: Ids)
 fn same_resolution(
     a: &BTreeMap<RecordId, &Record>,
     b: &BTreeMap<RecordId, &Record>,
-    Ghost(left): Ghost<Seq<Pair>>,
-    Ghost(right): Ghost<Seq<Pair>>,
+    Ghost(left): Ghost<Seq<Delivery>>,
+    Ghost(right): Ghost<Seq<Delivery>>,
 )
     requires
         valid(a), valid(b),
-        a@.kv_pairs() == left.to_set(),
-        b@.kv_pairs() == right.to_set(),
+        deliveries(a@.kv_pairs()) == left.to_set(),
+        deliveries(b@.kv_pairs()) == right.to_set(),
         left.to_set() == right.to_set(),
 {
     let (tips_a, replaced_a) = supersession::supersession(a);
@@ -222,12 +238,18 @@ fn same_resolution(
     let hidden_a = forget::suppression(a);
     let hidden_b = forget::suppression(b);
     proof {
-        assert forall|k| #[trigger] a@.contains_key(k) || b@.contains_key(k) implies
-            a@.contains_key(k) && b@.contains_key(k) && a@[k] == b@[k] by {
-            if a@.contains_key(k) { assert(a@.kv_pairs().contains((k, a@[k]))); }
-            if b@.contains_key(k) { assert(b@.kv_pairs().contains((k, b@[k]))); }
+        broadcast use Set::lemma_map_contains;
+        assert forall|id| #[trigger] up(a@)(id) == up(b@)(id) by {
+            if a@.contains_key(id) && a@[id].operation is Remember {
+                assert(a@.kv_pairs().contains((id, a@[id])));
+                assert(deliveries(a@.kv_pairs()).contains(Delivery::Remember(id, up(a@)(id))));
+            }
+            if b@.contains_key(id) && b@[id].operation is Remember {
+                assert(b@.kv_pairs().contains((id, b@[id])));
+                assert(deliveries(b@.kv_pairs()).contains(Delivery::Remember(id, up(b@)(id))));
+            }
         }
-        assert(a@ =~= b@);
+        assert(up(a@) =~= up(b@));
         let pairs = a@.kv_pairs();
         let start = targets(pairs, restored(pairs));
         let x = choose|x: Ids| exact(start, up(a@), x) && exact(x, reverse(pairs), hidden_a@);

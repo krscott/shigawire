@@ -53,6 +53,7 @@ stdenvNoCC.mkDerivation {
     cp verus-x86-linux/{rust_verify,z3,*.so,*.rlib,vstd.vir} "$out/lib/"
 
     makeWrapper "$out/lib/rust_verify" "$out/bin/verus" \
+      --set VERUS_ROOT "$out/lib" \
       --set VERUS_Z3_PATH "$out/lib/z3" \
       --add-flags "--sysroot $out"
   '';

@@ -22,6 +22,9 @@ intended behavior.
 ## Adding proofs
 
 - Include proof modules from [lib.rs](lib.rs). A file on its own is unchecked.
+- Check which functions Verus verifies. Plain Rust outside `verus!` is
+  external by default. Document any trusted external code or exceptions to
+  termination checking.
 - Verify production functions directly. State the property, explain any
   preconditions and document what remains unverified here.
 - Keep `--no-cheating` enabled. Verus rejects shortcuts such as `assume` and

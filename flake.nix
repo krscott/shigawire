@@ -36,6 +36,14 @@
 
         checks.default = package;
 
+        devShells.couchdb = pkgs.mkShell {
+          packages = [
+            pkgs.cargo
+            pkgs.rustc
+          ];
+          COUCHDB = "${pkgs.couchdb3}";
+        };
+
         devShells.default = pkgs.mkShell {
           packages = with pkgs; [
             cargo

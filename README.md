@@ -27,6 +27,14 @@ just check
 builds and smoke-tests the Nix package. Formatting and shell checks cover
 tracked files, so stage new files to include them.
 
+Run the storage integration test separately with a disposable, loopback-only
+CouchDB server. It creates temporary credentials and data and needs no existing
+server.
+
+```sh
+nix develop .#couchdb -c cargo test --locked --test couchdb -- --ignored
+```
+
 Run `just install-hooks` to format fully staged files on commit. The hook
 leaves partially staged files alone.
 

@@ -9,6 +9,8 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use uuid::NonNilUuid;
 
+pub mod storage;
+
 /// One submission. Independent captures of identical text have distinct IDs.
 /// Retry by retaining the record, including its ID.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

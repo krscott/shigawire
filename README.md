@@ -29,3 +29,7 @@ tracked files, so stage new files to include them.
 
 Run `just install-hooks` to format fully staged files on commit. The hook
 leaves partially staged files alone.
+
+Update Rust dependencies in `Cargo.lock` with `cargo update`.
+
+Update dependencies with `nix flake update`.

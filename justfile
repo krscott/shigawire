@@ -120,7 +120,7 @@ pre-commit:
     fi
 
     just format "${format_files[@]}"
-    git add -- "${format_files[@]}"
+    git --literal-pathspecs add -- "${format_files[@]}"
 
 # Install a pre-commit hook that formats git-changed files.
 install-hooks:

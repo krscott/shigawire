@@ -56,18 +56,25 @@ struct Remember {
 #[derive(clap::Args)]
 #[command(next_help_heading = "Session source")]
 struct Origin {
+    /// Machine where the memory originated.
     #[arg(long)]
     machine: Option<String>,
+    /// Agent application or runtime.
     #[arg(long)]
     harness: Option<String>,
+    /// Model that produced the memory.
     #[arg(long)]
     model: Option<String>,
+    /// Session ID assigned by the harness.
     #[arg(long)]
     native_session: Option<String>,
+    /// T3 environment ID for the thread.
     #[arg(long)]
     t3_environment: Option<String>,
+    /// T3 thread ID.
     #[arg(long)]
     t3_thread: Option<String>,
+    /// Specific message or session item ID.
     #[arg(long)]
     item_id: Option<String>,
 }
@@ -167,16 +174,22 @@ fn database() -> Result<Database, String> {
     Database::new(&url, &username, Path::new(&file)).map_err(|error| error.to_string())
 }
 
+#[derive(Debug)]
+enum Failure {
+    Rejected(String),
+    CheckDocument(String),
+}
+
 fn persist(
     record: &Record,
     mut create: impl FnMut(&Record) -> Result<(), Error>,
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     // Size errors can also come from reading the response after a PUT.
     match create(record) {
         Ok(()) => return Ok(()),
         Err(Error::Transport | Error::Unconfirmed | Error::TooLarge) => (),
         Err(Error::Http(status)) if !status.is_client_error() => (),
-        Err(error) => return Err(error.to_string()),
+        Err(error) => return Err(Failure::Rejected(error.to_string())),
     }
     create(record).map_err(|error| {
         let reason = match error {
@@ -184,17 +197,19 @@ fn persist(
             Error::Unconfirmed => "no valid acknowledgement".to_owned(),
             other => other.to_string(),
         };
-        format!(
+        Failure::CheckDocument(format!(
             "write unconfirmed after retry ({reason}). Check local CouchDB for document {} before resubmitting. A new invocation can create a duplicate.",
             record.entry().id.0
-        )
+        ))
     })
 }
 
-fn remember(args: Remember) -> Result<(), String> {
+fn remember(args: Remember) -> Result<(), Failure> {
     let json = args.json;
-    let record = args.record()?;
-    let db = database()?;
+    let record = args
+        .record()
+        .map_err(|error| Failure::Rejected(error.into()))?;
+    let db = database().map_err(Failure::Rejected)?;
     persist(&record, |record| db.create(record))?;
     let id = record.entry().id;
     let output = if json {
@@ -203,33 +218,44 @@ fn remember(args: Remember) -> Result<(), String> {
         id.0.to_string()
     };
     writeln!(io::stdout(), "{output}").map_err(|error| {
-        format!(
+        Failure::CheckDocument(format!(
             "saved {} but cannot write output: {error}. Do not resubmit.",
             id.0
-        )
+        ))
     })
 }
 
-fn run() -> Result<(), String> {
+fn run() -> Result<(), Failure> {
     let output = match Cli::try_parse() {
         Ok(Cli {
             command: Some(Command::Remember(args)),
         }) => return remember(args),
         Ok(Cli { command: None }) => Cli::command().print_help(),
-        Err(error) if error.use_stderr() => error.exit(),
+        Err(error) if error.use_stderr() => {
+            use clap::error::ErrorKind;
+            let hint = match error.kind() {
+                ErrorKind::InvalidSubcommand => "See 'shigawire --help' for commands.",
+                ErrorKind::UnknownArgument => {
+                    "Use -- before Markdown starting with a hyphen, or pipe it to stdin. See 'shigawire remember --help'."
+                }
+                _ => "Check option names and values with 'shigawire remember --help'.",
+            };
+            let _ = writeln!(io::stderr(), "{error}{hint}");
+            std::process::exit(error.exit_code());
+        }
         Err(info) => info.print(),
     };
-    output.map_err(|error| format!("cannot write output: {error}"))
+    output.map_err(|error| Failure::Rejected(format!("cannot write output: {error}")))
 }
 
 fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            let _ = writeln!(io::stderr(), "error: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    let (code, error) = match run() {
+        Ok(()) => return ExitCode::SUCCESS,
+        Err(Failure::Rejected(error)) => (ExitCode::FAILURE, error),
+        Err(Failure::CheckDocument(error)) => (ExitCode::from(3), error),
+    };
+    let _ = writeln!(io::stderr(), "error: {error}");
+    code
 }
 
 #[cfg(test)]
@@ -241,7 +267,7 @@ mod tests {
         let records: Vec<Record> = serde_json::from_str(include_str!("fixtures/v1.json")).unwrap();
         let record = &records[2];
         let mut attempts = Vec::new();
-        let error = persist(record, |attempt| {
+        let Failure::CheckDocument(error) = persist(record, |attempt| {
             attempts.push(attempt.clone());
             Err(if attempts.len() == 1 {
                 Error::Unconfirmed
@@ -249,7 +275,9 @@ mod tests {
                 Error::Transport
             })
         })
-        .unwrap_err();
+        .unwrap_err() else {
+            panic!("lost acknowledgement must warn about duplicates")
+        };
         assert_eq!(attempts, [record.clone(), record.clone()]);
         assert!(error.contains(&record.entry().id.0.to_string()));
         assert!(error.contains("duplicate"));

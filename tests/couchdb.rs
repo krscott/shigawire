@@ -394,7 +394,7 @@ fn remember(db: &Database, url: &str, file: &Path) {
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
     let result = command().arg("private").stdout(writer).output().unwrap();
-    assert!(!result.status.success());
+    assert_eq!(result.status.code(), Some(3));
     let error = String::from_utf8(result.stderr).unwrap();
     let id = error
         .strip_prefix("error: saved ")
@@ -410,7 +410,7 @@ fn remember(db: &Database, url: &str, file: &Path) {
         .arg("private")
         .output()
         .unwrap();
-    assert!(!result.status.success());
+    assert_eq!(result.status.code(), Some(1));
     assert!(result.stdout.is_empty());
     let error = String::from_utf8(result.stderr).unwrap();
     assert!(error.contains("access"), "{error}");

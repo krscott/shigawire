@@ -39,7 +39,9 @@ Success prints the saved ID or, with `--json`, an object containing `id` and
 memories. Each invocation creates a fresh record ID. If an acknowledgement
 is lost, the CLI retries once with the identical record. If the outcome
 remains uncertain, check the document ID reported on stderr in local CouchDB
-before submitting again to avoid duplicates.
+before submitting again to avoid duplicates. Exit code 3 means the record
+may already be saved, including when writing the result to stdout failed.
+Agents must avoid automatic resubmission in that case.
 
 ## Development
 

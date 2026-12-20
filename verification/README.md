@@ -27,7 +27,7 @@ The proof assumes well-formed trees and one immutable payload per ID.
 It models IDs as `u128` and records as an optional parent set (`Some` for
 Remember, including an empty set). UUID ordering, the Rust projection in
 [parents](../src/resolve.rs), validation, conflict rejection and construction
-of the deduplicated maps are outside the proof. Resolver tests exercise
+of the deduplicated maps are outside the proof. Rust tests exercise
 these boundaries. The proof covers neither Forget/Restore nor networking.
 
 We trust the pinned Verus driver, its standard library specifications, Rust

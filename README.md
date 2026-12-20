@@ -33,3 +33,8 @@ leaves partially staged files alone.
 Update Rust dependencies in `Cargo.lock` with `cargo update`.
 
 Update dependencies with `nix flake update`.
+
+## License
+
+Shigawire is licensed under the [GNU General Public License, version 3 or later](LICENSE)
+(`GPL-3.0-or-later`).

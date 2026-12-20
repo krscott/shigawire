@@ -10,9 +10,25 @@ download or run Verus.
 
 ## Coverage and trust
 
-[The smoke proof](lib.rs) checks that dividing any natural number by two
-rounds down. Expect `1 verified, 0 errors`. This checks the toolchain only.
-No Shigawire code is verified yet.
+[Supersession](../src/resolve/supersession.rs) runs after duplicate and
+conflict handling, before logical forgetting. For the known Remember IDs
+`K` and the union `P` of all parents named by Remembers, Verus checks that
+the two outputs are exactly `K − P` and `K ∩ P`. Two corrections sharing a
+parent both remain tips until named themselves. A consolidation replaces
+each known parent it names. A missing parent appears in neither output.
+
+[The harness](lib.rs) checks the production loops, including iteration,
+insertion and membership against Verus's standard library specifications.
+It calls supersession on two maps whose Remember entries match the sets
+of delivered (ID, parent set) pairs. Equal delivery sets give equal outputs
+regardless of order or repetition.
+
+The proof assumes well-formed trees and one immutable payload per ID.
+It models IDs as `u128` and records as an optional parent set (`Some` for
+Remember, including an empty set). UUID ordering, the Rust projection in
+[parents](../src/resolve.rs), validation, conflict rejection and construction
+of the deduplicated maps are outside the proof. Resolver tests exercise
+these boundaries. The proof covers neither Forget/Restore nor networking.
 
 We trust the pinned Verus driver, its standard library specifications, Rust
 and the bundled Z3 solver. Proofs establish the stated properties under their

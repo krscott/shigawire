@@ -12,6 +12,10 @@ run *args:
 test:
     cargo test --locked
 
+# Check proofs with the pinned Verus toolchain on x86_64 Linux.
+verify:
+    nix run --no-update-lock-file .#verus -- --no-cheating --crate-type=lib --edition=2024 verification/lib.rs
+
 # Format files, or all tracked files when no files are provided.
 format *files:
     @just _format write "$@"

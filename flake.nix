@@ -29,6 +29,9 @@
         packages = {
           "shigawire" = package;
           default = package;
+        }
+        // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          verus = pkgs.callPackage ./verification/verus.nix { };
         };
 
         checks.default = package;

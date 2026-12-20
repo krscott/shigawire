@@ -40,5 +40,8 @@ repeated queries and duplicate documents within a ranking are errors.
 Hit@k is the fraction of questions answered within the first k positions.
 MRR averages 1/rank over the supplied lists, starting at rank 1. Missing
 questions, empty lists and absent answers score zero in every metric.
-Every excluded result is reported separately, even after a hit. Its position
-still counts. A run with violations fails eligibility regardless of relevance.
+
+Eligibility checks cover only the submitted ranks. Every excluded result is
+reported separately, even after a hit. Its position still counts. The command
+exits successfully when it can score the input. For eligibility, require
+zero reported violations regardless of relevance.

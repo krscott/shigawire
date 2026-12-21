@@ -3,6 +3,8 @@ use std::{fs::File, os::unix::fs::PermissionsExt};
 use super::*;
 use crate::{Operation, Scope, index::update_in};
 
+mod equivalence;
+
 #[test]
 fn literal_queries_scope_and_rank_on_fresh_and_reused_index() {
     let records: Vec<Record> =

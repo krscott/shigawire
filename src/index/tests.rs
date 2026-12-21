@@ -4,7 +4,7 @@ use super::*;
 
 const URL: &str = "http://127.0.0.1:5984/notes";
 
-fn private_root() -> tempfile::TempDir {
+pub(super) fn private_root() -> tempfile::TempDir {
     tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
@@ -202,7 +202,7 @@ fn checkpoint(token: &str) -> Checkpoint {
     Checkpoint::try_from(token.to_owned()).unwrap()
 }
 
-fn rebuild_in(
+pub(super) fn rebuild_in(
     root: &Path,
     url: &str,
     scan: impl FnOnce() -> Result<Vec<Record>, storage::Error>,

@@ -43,7 +43,7 @@ pub enum Error {
     Output,
 }
 
-fn bundle() -> Result<&'static Path, Error> {
+pub(crate) fn bundle() -> Result<&'static Path, Error> {
     option_env!("SHIGAWIRE_MINILM")
         .map(Path::new)
         .filter(|path| path.is_absolute())

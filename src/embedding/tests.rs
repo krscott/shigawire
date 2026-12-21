@@ -37,13 +37,27 @@ fn offline_minilm() {
     assert!(matches!(model.embed("   "), Err(Error::Empty)));
 
     // Reference cosines from the unpadded Python ONNX Runtime pipeline.
-    let query = model
-        .embed("How does a wheelchair user get upstairs?")
-        .unwrap();
-    let memory = model
-        .embed("Give visitors who cannot climb stairs the brass key for the freight lift.")
-        .unwrap();
+    let question = "How does a wheelchair user get upstairs?";
+    let markdown = "Give visitors who cannot climb stairs the brass key for the freight lift.";
+    let query = model.embed(question).unwrap();
+    let memory = model.embed(markdown).unwrap();
     assert!((cosine(&query, &memory) - 0.417726).abs() < 1e-5);
+
+    #[cfg(unix)]
+    {
+        // Share this test's process-wide runtime initialization.
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let id = crate::RecordId(uuid::NonNilUuid::new_v4());
+        let eligible = [(id, markdown)].into();
+        for _ in 0..2 {
+            let ranking =
+                crate::index::vectors::search_at(dir.path(), &mut model, question, &eligible, 1)
+                    .unwrap();
+            assert_eq!(ranking.hits[0].0, id);
+            assert!((ranking.hits[0].1 - 0.417726).abs() < 1e-5);
+        }
+    }
 
     // Two full windows and one final word that must reach the third.
     let prefix = "stage ".repeat(508);

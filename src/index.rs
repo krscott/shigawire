@@ -17,6 +17,8 @@ use crate::{
     storage::{self, Checkpoint, Database},
 };
 
+pub mod vectors;
+
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"Shgw");
 const VERSION: i32 = 2;
 
@@ -63,17 +65,19 @@ enum Mode {
     Refresh,
 }
 
-fn update(db: &Database, mode: Mode) -> Result<(), Error> {
+fn cache_root() -> Result<PathBuf, Error> {
     let absolute = |key| {
         env::var_os(key)
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
     };
-    let root = absolute("XDG_CACHE_HOME")
+    absolute("XDG_CACHE_HOME")
         .or_else(|| absolute("HOME").map(|home| home.join(".cache")))
-        .ok_or(Error::NoCacheHome)?;
+        .ok_or(Error::NoCacheHome)
+}
 
-    update_in(&root, db.url(), mode, |since, records| {
+fn update(db: &Database, mode: Mode) -> Result<(), Error> {
+    update_in(&cache_root()?, db.url(), mode, |since, records| {
         let (_, next) = db.read_changes(since, 32.try_into().unwrap(), |record| {
             records.push(record);
             Ok::<_, storage::Error>(())
@@ -83,7 +87,11 @@ fn update(db: &Database, mode: Mode) -> Result<(), Error> {
 }
 
 fn private_directory(root: &Path) -> Result<PathBuf, Error> {
-    let dir = root.join("shigawire");
+    private_subdirectory(root, "shigawire")
+}
+
+fn private_subdirectory(root: &Path, name: &str) -> Result<PathBuf, Error> {
+    let dir = root.join(name);
     let uid = rustix::process::geteuid().as_raw();
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true).mode(0o700).create(root)?;
@@ -255,6 +263,10 @@ struct Identity {
 }
 
 fn check_destination(path: &Path) -> Result<Option<Identity>, Error> {
+    check_file(path, APPLICATION_ID)
+}
+
+fn check_file(path: &Path, application_id: i32) -> Result<Option<Identity>, Error> {
     for suffix in ["-journal", "-wal", "-shm"] {
         let mut sidecar = path.as_os_str().to_owned();
         sidecar.push(suffix);
@@ -279,7 +291,7 @@ fn check_destination(path: &Path) -> Result<Option<Identity>, Error> {
             _ => e.into(),
         });
     }
-    if !header.starts_with(b"SQLite format 3\0") || header[68..] != APPLICATION_ID.to_be_bytes() {
+    if !header.starts_with(b"SQLite format 3\0") || header[68..] != application_id.to_be_bytes() {
         return Err(Error::UnexpectedFile);
     }
     let meta = file.metadata()?;

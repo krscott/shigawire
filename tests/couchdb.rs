@@ -617,7 +617,14 @@ fn correct(db: &Database, url: &str, file: &Path) {
         .unwrap()
         .unwrap()
     };
-    let run = |args: &[&str]| cli(url, file).args(args).output().unwrap();
+    let run = |args: &[&str]| {
+        let mut command = cli(url, file);
+        command.args(args);
+        if matches!(args[0], "remember" | "correct") {
+            command.args(["--machine", "example-machine"]);
+        }
+        command.output().unwrap()
+    };
     let success = |args: &[&str]| {
         let result = run(args);
         assert!(result.status.success(), "{result:?}");
@@ -628,7 +635,7 @@ fn correct(db: &Database, url: &str, file: &Path) {
     let activity = id(&original);
     let mut child = cli(url, file)
         .env("T3CODE_THREAD_ID", "thread:other")
-        .env("CODEX_THREAD_ID", "invalid")
+        .env("CODEX_THREAD_ID", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
         .args([
             "correct",
             "--machine",

@@ -1,11 +1,11 @@
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::Path;
 
 use serde::Serialize;
 use shigawire::project::Recall;
-use shigawire::resolve::resolve;
+use shigawire::resolve::{Resolution, resolve};
 use shigawire::storage::{Checkpoint, Database, Error};
 use shigawire::{Author, Capture, Operation, Record, RecordId, Scope};
 
@@ -26,7 +26,7 @@ pub struct Projects {
 pub struct Options {
     #[command(flatten)]
     projects: Projects,
-    /// Print full memories as JSON (one object for show, an array for list).
+    /// Print full memories as JSON (one object for show, an array otherwise).
     #[arg(long)]
     json: bool,
 }
@@ -41,6 +41,29 @@ impl Projects {
             recall.include(project)?;
         }
         Ok(recall)
+    }
+
+    pub fn check_visible(&self, db: &Database, id: RecordId) -> Result<(), String> {
+        let selection = self.selection()?;
+        let records = history(db)?;
+        find(&visible(&records, &selection)?, id)?;
+        Ok(())
+    }
+
+    pub fn check_forgets(&self, db: &Database, ids: &BTreeSet<RecordId>) -> Result<(), String> {
+        let selection = self.selection()?;
+        let records = history(db)?;
+        let active = forgotten(&records, &selection)?
+            .into_iter()
+            .flat_map(|m| m.forget_ids)
+            .collect();
+        if !ids.is_subset(&active) {
+            return Err(
+                "expected active Forget IDs in the selected projects. See 'shigawire forgotten'"
+                    .into(),
+            );
+        }
+        Ok(())
     }
 
     pub fn correction_scope(
@@ -68,6 +91,25 @@ impl Projects {
 }
 
 impl Options {
+    pub fn forgotten(self) -> Result<(), String> {
+        let selection = self.projects.selection()?;
+        let records = history(&super::database()?)?;
+        let memories = forgotten(&records, &selection)?;
+        let mut out = io::stdout().lock();
+        let result = if self.json {
+            json_list(&mut out, &memories)
+        } else {
+            memories.iter().try_for_each(|m| {
+                m.memory.summary(&mut out)?;
+                for id in &m.forget_ids {
+                    writeln!(out, "  Forget: {}", id.0)?;
+                }
+                Ok(())
+            })
+        };
+        result.map_err(|e| format!("cannot write output: {e}"))
+    }
+
     pub fn run(self, id: Option<RecordId>) -> Result<(), String> {
         let selection = self.projects.selection()?;
         let records = history(&super::database()?)?;
@@ -75,10 +117,7 @@ impl Options {
         let mut out = io::stdout().lock();
         let result = match id {
             Some(id) => {
-                let memory = memories
-                    .iter()
-                    .find(|m| m.id == id)
-                    .ok_or("no visible memory with that ID in the selected projects")?;
+                let memory = find(&memories, id)?;
                 if self.json {
                     writeln!(out, "{}", json(memory))
                 } else {
@@ -119,10 +158,61 @@ struct Memory<'a> {
     markdown: &'a str,
 }
 
+fn find<'a, 'r>(memories: &'a [Memory<'r>], id: RecordId) -> Result<&'a Memory<'r>, &'static str> {
+    memories
+        .iter()
+        .find(|m| m.id == id)
+        .ok_or("no visible memory with that ID in the selected projects")
+}
+
+fn resolution(records: &[Record]) -> Result<Resolution, String> {
+    resolve(records).map_err(|_| format!("cannot resolve local history: {}", Error::Conflict))
+}
+
 fn visible<'a>(records: &'a [Record], selection: &Recall) -> Result<Vec<Memory<'a>>, String> {
-    let mut ids = resolve(records)
-        .map_err(|_| format!("cannot resolve local history: {}", Error::Conflict))?
-        .visible;
+    Ok(selected(records, selection, resolution(records)?.visible))
+}
+
+#[derive(Serialize)]
+struct Forgotten<'a> {
+    #[serde(flatten)]
+    memory: Memory<'a>,
+    forget_ids: BTreeSet<RecordId>,
+}
+
+fn forgotten<'a>(records: &'a [Record], selection: &Recall) -> Result<Vec<Forgotten<'a>>, String> {
+    let hidden = selected(records, selection, resolution(records)?.hidden);
+    // A Forget ID is actionable only through its own target, even if its
+    // effects extend to memories in other projects.
+    let mut restored = BTreeSet::new();
+    for record in records {
+        if let Operation::Restore { forgets } = &record.entry().operation {
+            restored.extend(forgets.iter().copied());
+        }
+    }
+    let mut active = BTreeMap::<_, BTreeSet<_>>::new();
+    for record in records {
+        let entry = record.entry();
+        if let Operation::Forget { memory } = entry.operation
+            && !restored.contains(&entry.id)
+        {
+            active.entry(memory).or_default().insert(entry.id);
+        }
+    }
+    Ok(hidden
+        .into_iter()
+        .map(|memory| Forgotten {
+            forget_ids: active.remove(&memory.id).unwrap_or_default(),
+            memory,
+        })
+        .collect())
+}
+
+fn selected<'a>(
+    records: &'a [Record],
+    selection: &Recall,
+    mut ids: BTreeSet<RecordId>,
+) -> Vec<Memory<'a>> {
     let mut memories = Vec::new();
     for record in records {
         let entry = record.entry();
@@ -145,7 +235,7 @@ fn visible<'a>(records: &'a [Record], selection: &Recall) -> Result<Vec<Memory<'
         }
     }
     memories.sort_unstable_by_key(|m| (Reverse(m.capture.captured_at_ms), m.id));
-    Ok(memories)
+    memories
 }
 
 impl Memory<'_> {
@@ -189,8 +279,8 @@ impl Memory<'_> {
     }
 }
 
-// Bound the extra space for serialization to one visible memory.
-fn json_list(out: &mut impl Write, memories: &[Memory<'_>]) -> io::Result<()> {
+// Bound the extra space for serialization to one memory.
+fn json_list(out: &mut impl Write, memories: &[impl Serialize]) -> io::Result<()> {
     write!(out, "[")?;
     for (index, memory) in memories.iter().enumerate() {
         if index != 0 {

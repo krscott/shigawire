@@ -146,6 +146,7 @@ fn local_storage() {
     };
     remember(&database("cli"), &format!("{url}/cli"), &file);
     correct(&database("correct"), &format!("{url}/correct"), &file);
+    forget(&database("forget"), &format!("{url}/forget"), &file);
     recall(&database("recall"), &format!("{url}/recall"), &file, put);
     let db = database("notes");
     let records: Vec<Record> =
@@ -568,6 +569,9 @@ fn recall(db: &Database, url: &str, file: &Path, put: impl Fn(&str, Value) -> Va
         &["list"][..],
         &["show", &id(original)],
         &["correct", "--id", &id(original), "update"],
+        &["forgotten"],
+        &["forget", &id(original)],
+        &["restore", "--forget", &id(forget)],
     ] {
         let result = run(args);
         assert_eq!(result.status.code(), Some(1));
@@ -730,4 +734,162 @@ fn correct(db: &Database, url: &str, file: &Path) {
     assert_eq!(list.as_array().unwrap().len(), 1);
     assert_eq!(list[0]["id"], moved);
     assert_eq!(list[0]["scope"], json!({"projects":["one","two"]}));
+}
+
+fn forget(db: &Database, url: &str, file: &Path) {
+    use shigawire::{Authorization, Operation};
+
+    let run = |args: &[&str]| cli(url, file).args(args).output().unwrap();
+    let success = |args: &[&str]| {
+        let result = run(args);
+        assert!(result.status.success(), "{result:?}");
+        assert!(result.stderr.is_empty());
+        String::from_utf8(result.stdout).unwrap().trim().to_owned()
+    };
+    let json = |args: &[&str]| serde_json::from_str::<Value>(&success(args)).unwrap();
+    let read = |id: &str| {
+        db.read(serde_json::from_value(json!(id)).unwrap())
+            .unwrap()
+            .unwrap()
+    };
+    let id = |r: &Record| r.entry().id.0.to_string();
+    let [_, _, correction, independent, original]: [Record; 5] =
+        serde_json::from_str(include_str!("../src/fixtures/v1.json")).unwrap();
+    db.create(&original).unwrap();
+    db.create(&independent).unwrap();
+    let target = id(&original);
+    let activity = original.entry().capture.activity_id.0.to_string();
+    let saved = json(&[
+        "forget",
+        &target,
+        "--authorization",
+        "approved",
+        "--activity-id",
+        &activity,
+        "--source",
+        "guide",
+        "--json",
+    ]);
+    assert_eq!(saved["activity_id"], activity);
+    let first = read(saved["id"].as_str().unwrap());
+    assert_eq!(
+        first.entry().operation,
+        Operation::Forget {
+            memory: original.entry().id
+        }
+    );
+    assert_eq!(first.entry().capture.authorization, Authorization::Approved);
+    assert_eq!(
+        first.entry().capture.sources[0].reference.as_deref(),
+        Some("guide")
+    );
+    assert_eq!(read(&target), original);
+
+    // A concurrent consolidation changes scope. Only the original direct
+    // target should carry the Forget ID, even though it is now superseded.
+    db.create(&correction).unwrap();
+    let key = "example.org/team/maps";
+    let hidden = json(&["forgotten", "--project", key, "--json"]);
+    assert_eq!(hidden.as_array().unwrap().len(), 2);
+    assert_eq!(hidden[0]["id"], id(&correction));
+    assert_eq!(hidden[0]["forget_ids"], json!([]));
+    assert_eq!(hidden[1]["id"], target);
+    assert_eq!(hidden[1]["forget_ids"], json!([id(&first)]));
+    assert_eq!(
+        json(&["forgotten", "--project", "other", "--json"]),
+        json!([hidden[1]])
+    );
+    let human = success(&["forgotten"]);
+    assert!(human.contains("Use metres"));
+    assert!(human.contains(&format!("Forget: {}", id(&first))));
+    assert_eq!(success(&["list", "--all-projects", "--json"]), "[]");
+    let missing = Uuid::new_v4().to_string();
+    assert_eq!(
+        run(&["show", &id(&correction), "--all-projects"]),
+        run(&["show", &missing])
+    );
+    let restored = success(&["restore", "--forget", &id(&first), "--item-id", "item"]);
+    assert_eq!(
+        read(&restored).entry().capture.sources[0]
+            .item_id
+            .as_deref(),
+        Some("item")
+    );
+    assert_eq!(success(&["forgotten", "--all-projects"]), "");
+    assert_eq!(success(&["list", "--project", "other"]), "");
+    let unknown = run(&["forget", &missing]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(unknown.stdout.is_empty());
+    assert_eq!(
+        run(&["forget", &id(&correction), "--project", "other"]),
+        unknown
+    );
+    assert_eq!(run(&["forget", &target]), unknown);
+
+    // An unseen Forget arrives after restore, alongside another active Forget.
+    let second = success(&["forget", &id(&correction), "--include-project", key]);
+    let late = Record::new(
+        first.entry().capture.clone(),
+        first.entry().operation.clone(),
+    )
+    .unwrap();
+    db.create(&late).unwrap();
+    let scoped = success(&["forgotten", "--project", "other", "--json"]);
+    assert!(!scoped.contains(&second));
+    assert!(!scoped.contains(&id(&correction)));
+    assert!(scoped.contains(&id(&late)));
+    let invalid = run(&["restore", "--forget", &missing]);
+    assert_eq!(invalid.status.code(), Some(1));
+    assert!(invalid.stdout.is_empty());
+    for bad in [&target, &id(&first), &restored, &second, &missing] {
+        assert_eq!(
+            run(&[
+                "restore",
+                "--forget",
+                &id(&late),
+                "--forget",
+                bad,
+                "--project",
+                "other"
+            ]),
+            invalid
+        );
+    }
+    assert_eq!(
+        run(&["forget", &id(&correction), "--all-projects"]),
+        unknown
+    );
+    assert!(
+        !run(&["restore", "--forget", &id(&late), "--source", " "])
+            .status
+            .success()
+    );
+    let (count, _) = db
+        .read_changes::<Error>(&Checkpoint::default(), 32.try_into().unwrap(), |_| Ok(()))
+        .unwrap();
+    assert_eq!(count, 7);
+    let partial = json(&["restore", "--forget", &second, "--project", key, "--json"]);
+    assert_eq!(
+        read(partial["id"].as_str().unwrap()).entry().operation,
+        Operation::Restore {
+            forgets: [read(&second).entry().id].into()
+        }
+    );
+    assert_eq!(success(&["list", "--all-projects"]), "");
+    let another = Record::new(
+        first.entry().capture.clone(),
+        first.entry().operation.clone(),
+    )
+    .unwrap();
+    db.create(&another).unwrap();
+    let active = json(&["forgotten", "--json"]);
+    let mut ids = [id(&late), id(&another)];
+    ids.sort();
+    assert_eq!(active[0]["forget_ids"], json!(ids));
+    success(&["restore", "--forget", &ids[0], "--forget", &ids[1]]);
+    assert_eq!(success(&["forgotten", "--all-projects"]), "");
+    assert_eq!(
+        json(&["list", "--all-projects", "--json"])[0]["id"],
+        id(&correction)
+    );
 }

@@ -18,6 +18,9 @@ use shigawire::{
 use ureq::{Agent, http::StatusCode};
 use uuid::Uuid;
 
+#[path = "couchdb/audit.rs"]
+mod audit;
+
 struct Server(Child);
 
 impl Drop for Server {
@@ -147,6 +150,7 @@ fn local_storage() {
     remember(&database("cli"), &format!("{url}/cli"), &file);
     correct(&database("correct"), &format!("{url}/correct"), &file);
     forget(&database("forget"), &format!("{url}/forget"), &file);
+    audit::inspect(&database("audit"), &format!("{url}/audit"), &file);
     recall(&database("recall"), &format!("{url}/recall"), &file, put);
     let db = database("notes");
     let records: Vec<Record> =

@@ -59,6 +59,21 @@ enum Command {
     },
     /// List hidden memories and active Forget IDs on their direct targets.
     Forgotten(recall::Options),
+    /// Inspect a memory's local correction history, including concurrent branches.
+    History {
+        /// Memory UUID, including a superseded version.
+        id: String,
+        #[command(flatten)]
+        options: recall::audit::Options,
+    },
+    /// Inspect locally saved operations grouped by activity, oldest first.
+    Activity {
+        /// Limit results to this activity UUID.
+        #[arg(long)]
+        activity_id: Option<String>,
+        #[command(flatten)]
+        options: recall::audit::Options,
+    },
     /// Undo only the named Forget operations. Other Forgets still apply.
     Restore {
         /// Active Forget UUID from forget or forgotten (repeatable).
@@ -167,6 +182,14 @@ fn record_id(id: &str) -> Option<RecordId> {
     NonNilUuid::new(id.parse().ok()?).map(RecordId)
 }
 
+fn activity_id(id: &str) -> Result<ActivityId, &'static str> {
+    id.parse()
+        .ok()
+        .and_then(NonNilUuid::new)
+        .map(ActivityId)
+        .ok_or("--activity-id must be a non-nil UUID")
+}
+
 struct Draft {
     capture: Capture,
     author: Author,
@@ -209,12 +232,8 @@ impl CaptureArgs {
             _ => return Err("--authorization must be requested, approved or autonomous"),
         };
         let activity_id = match self.activity_id {
-            Some(id) => id
-                .parse()
-                .ok()
-                .and_then(NonNilUuid::new)
-                .ok_or("--activity-id must be a non-nil UUID")?,
-            None => NonNilUuid::new_v4(),
+            Some(id) => activity_id(&id)?,
+            None => ActivityId(NonNilUuid::new_v4()),
         };
         let origin = Source {
             machine: self.origin.machine,
@@ -235,7 +254,7 @@ impl CaptureArgs {
             ..Source::default()
         }));
         Ok(Metadata {
-            activity_id: ActivityId(activity_id),
+            activity_id,
             authorization,
             sources,
         })
@@ -409,6 +428,20 @@ fn run() -> Result<(), Failure> {
         }
         Ok(Some(Command::Forgotten(options))) => {
             return options.forgotten().map_err(Failure::Rejected);
+        }
+        Ok(Some(Command::History { id, options })) => {
+            return options
+                .run(recall::audit::Query::History(memory_id(&id)?))
+                .map_err(Failure::Rejected);
+        }
+        Ok(Some(Command::Activity {
+            activity_id: filter,
+            options,
+        })) => {
+            let id = filter.as_deref().map(activity_id).transpose()?;
+            return options
+                .run(recall::audit::Query::Activity(id))
+                .map_err(Failure::Rejected);
         }
         Ok(Some(Command::Show { id, options })) => {
             return options

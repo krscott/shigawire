@@ -191,8 +191,9 @@ fn recover_interrupted_batch_with_a_private_rollback_journal() {
     fs::write(&path, db).unwrap();
     fs::write(&journal, rollback).unwrap();
     fs::set_permissions(&journal, fs::Permissions::from_mode(0o600)).unwrap();
-    assert_eq!(run(root, b"a", &eligible, 1).1, ["query"]);
-    assert!(!journal.exists());
+    for _ in 0..2 {
+        assert_eq!(run(root, b"a", &eligible, 1).1, ["query"]);
+    }
 }
 
 #[test]
@@ -230,22 +231,34 @@ fn finishing_an_evicted_batch_preserves_the_replacement_journal() {
     let root = root.path();
     let dir = root.join("shigawire/vectors");
     let journal = dir.join("cache.sqlite3-journal");
-    let eligible = [(id(1), "best"), (id(2), "near")].into();
+    let texts: Vec<_> = (1..=65).map(|n| n.to_string()).collect();
+    let eligible = texts
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (id(i as u128 + 1), t.as_str()))
+        .collect();
+    let mut replacement = None;
     let _ = search_in(
         root,
         b"a",
         |text| {
-            if text == "near" {
+            if text == "2" {
                 assert!(journal.exists());
                 fs::rename(&dir, root.join("evicted")).unwrap();
-                fs::create_dir(&dir).unwrap();
-                fs::write(&journal, b"replacement").unwrap();
+                run(root, b"a", &[(1, "near")], 1);
+                let other = Connection::open(dir.join("cache.sqlite3")).unwrap();
+                other.execute_batch("BEGIN; DELETE FROM vectors").unwrap();
+                other.cache_flush().unwrap();
+                replacement = Some((other, fs::read(&journal).unwrap()));
             }
-            encode(text)
+            encode("best")
         },
         "query",
         &eligible,
         2,
     );
-    assert_eq!(fs::read(journal).unwrap(), b"replacement");
+    let (other, before) = replacement.unwrap();
+    assert!(!before.is_empty());
+    assert_eq!(fs::read(&journal).unwrap(), before);
+    other.execute_batch("ROLLBACK").unwrap();
 }

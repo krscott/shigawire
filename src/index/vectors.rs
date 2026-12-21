@@ -181,10 +181,11 @@ fn open(dir: &Path) -> Result<Connection, Error> {
         file.persist_noclobber(&path).map_err(|e| e.error)?;
     }
     let conn = Connection::open_with_flags(path, flags)?;
-    // Truncate the open journal on commit. Unlinking by name could remove
-    // another writer's journal if the cache directory was evicted mid-batch.
+    // Keep the journal open across batches and truncate it on commit.
+    // Reopening or deleting it by name after eviction could damage a new cache.
     conn.execute_batch(
-        "PRAGMA temp_store = MEMORY; PRAGMA trusted_schema = OFF; PRAGMA journal_mode = TRUNCATE;",
+        "PRAGMA temp_store = MEMORY; PRAGMA trusted_schema = OFF;
+         PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = TRUNCATE;",
     )?;
     Ok(conn)
 }

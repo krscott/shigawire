@@ -68,6 +68,10 @@ fn fixtures() -> (Suite, Vec<Document>) {
 }
 
 fn score(rankings: Vec<Ranking>) -> Result<Score, String> {
+    score_with(rankings, &BTreeSet::new())
+}
+
+fn score_with(rankings: Vec<Ranking>, distractors: &BTreeSet<String>) -> Result<Score, String> {
     let (suite, docs) = fixtures();
     let mut submitted = BTreeMap::new();
     for Ranking { query, ranked } in rankings {
@@ -89,6 +93,9 @@ fn score(rankings: Vec<Ranking>) -> Result<Score, String> {
         for (index, key) in ranked.iter().enumerate() {
             if !seen.insert(key) {
                 return Err(format!("{}: duplicate document {key:?}", query.key));
+            }
+            if distractors.contains(key) {
+                continue;
             }
             let doc = docs
                 .iter()
@@ -141,3 +148,6 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, unix))]
+mod scale;

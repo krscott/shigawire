@@ -285,7 +285,8 @@ nix develop .#couchdb -c cargo test --locked --test couchdb -- --ignored
 Run `just install-hooks` to format fully staged files on commit. The hook
 leaves partially staged files alone.
 
-See the [offline retrieval benchmark](examples/retrieval/README.md) to score ranked memory IDs.
+See the [retrieval benchmark](examples/retrieval/README.md) to score ranked IDs
+or measure packaged CLI recall at scale.
 
 Update Rust dependencies in `Cargo.lock` with `cargo update`.
 

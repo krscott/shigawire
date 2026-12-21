@@ -71,7 +71,7 @@ impl Origin {
         // A conflicting flag may describe a different conversation. Don't
         // combine it with the current machine, session or thread.
         let thread =
-            var("T3CODE_THREAD_ID").filter(|id| id.len() <= 512 && identifier(id, b"-_.:"));
+            var("T3CODE_THREAD_ID").filter(|id| id.len() <= 512 && identifier(id, b"-_.:%"));
         if let (Some(explicit), Some(current)) = (&self.t3_thread, &thread)
             && explicit != current
         {
@@ -196,7 +196,7 @@ mod tests {
     fn conflicting_ids_do_not_join_different_conversations() {
         let ambient = |key: &str| match key {
             "CODEX_THREAD_ID" => Some(SESSION.into()),
-            "T3CODE_THREAD_ID" => Some("current".into()),
+            "T3CODE_THREAD_ID" => Some("thread:example%3Achild".into()),
             _ => None,
         };
         let native = Origin {
@@ -256,14 +256,22 @@ mod tests {
         assert_eq!(source.machine.as_deref(), Some("example"));
         assert_eq!(source.harness.as_deref(), Some("other"));
         assert!(source.native_session.is_none());
+    }
 
+    #[test]
+    fn percent_signs_in_delegated_thread_ids_are_literal() {
         let origin = Origin {
-            native_session: Some("explicit".into()),
+            t3_environment: Some("example".into()),
             ..Origin::default()
         };
-        let source = origin.resolve(|| None, ambient);
-        assert_eq!(source.native_session.as_deref(), Some("explicit"));
-        assert!(source.harness.is_none());
+        let source = origin.resolve(
+            || None,
+            |key| (key == "T3CODE_THREAD_ID").then(|| "thread:example%3Achild".into()),
+        );
+        assert_eq!(
+            t3_link(&source).as_deref(),
+            Some("https://app.t3.codes/threads/example/thread%3Aexample%253Achild")
+        );
     }
 
     #[test]

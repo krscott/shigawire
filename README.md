@@ -59,7 +59,8 @@ specify `--harness` to select one. The CLI ignores `CODEX_SESSION_ID`,
 which can differ from the conversation ID. Use `--machine`, `--harness`,
 `--native-session` and `--t3-thread` to supply or override values.
 If the harness, native session or thread conflicts with detected values,
-only explicit metadata is saved to avoid mixing conversations.
+only explicit metadata is saved to avoid mixing conversations. Otherwise
+the CLI assumes supplied IDs refer to the current conversation.
 
 Pass the T3 environment ID with `--t3-environment` (available to T3 agents
 as `environmentId` from `t3_environment_read({})`). With both T3 IDs,

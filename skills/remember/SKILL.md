@@ -58,15 +58,18 @@ resolves them. Inspect `shigawire history ID --json` for related branches as nee
   both content and scope. Scoped history can omit keys, so clarify uncertain scope.
 - `shigawire forget ID` hides a visible memory, its ancestors and corrections
   derived from any of them, including concurrent branches across scopes.
-  Explain that this can affect branches omitted from scoped history.
   Forgetting a consolidation covers all inputs. Forgetting
   one input hides the combination but doesn't cover independent inputs.
   Hidden corrections still supersede. Records remain readable in storage and
-  replicas. Clarify unintended collateral impact before proceeding.
+  replicas.
 - `shigawire restore --forget ID` takes active Forget operation IDs (repeat
   `--forget`) whose direct targets are selected. Use receipts or scoped history
   to identify them. Other Forgets and corrections still apply. Avoid `forgotten`
   and `--include-forgotten` unless explicitly asked to retrieve hidden text.
+
+For both Forget and Restore, explain that selection limits targets only.
+Effects can cross scopes and reach branches omitted from scoped history.
+Clarify unintended effects or requests for partial changes before proceeding.
 
 ## Write and report
 

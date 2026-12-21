@@ -9,7 +9,6 @@ use std::{
 };
 
 use rusqlite::{Connection, OpenFlags, params};
-use tempfile::NamedTempFile;
 
 use crate::{
     Record,
@@ -99,12 +98,15 @@ fn rebuild_in(
     let lock = File::open(&dir)?;
     lock.lock()?;
     let path = dir.join("index.sqlite3");
+    check_destination(&path)?;
 
     let records = scan()?;
     let visible = resolve(&records)
         .map_err(|_| storage::Error::Conflict)?
         .visible;
-    let file = NamedTempFile::new_in(&dir)?;
+    let file = tempfile::Builder::new()
+        .prefix("index.sqlite3.tmp-")
+        .tempfile_in(&dir)?;
     // Eviction can replace the directory while a scan holds the old lock.
     // Check after creating the staging file, before writing any history.
     let locked = lock.metadata()?;

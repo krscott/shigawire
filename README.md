@@ -80,7 +80,9 @@ cache and its source URL. Capture and CLI reads work independently of it.
 Rebuild after losing the cache or replacing the source database. A failed
 scan leaves the previous file stale. If the file cannot be identified as a
 Shigawire index or SQLite sidecars are present, inspect and move them aside
-privately before retrying.
+privately before retrying. An interrupted rebuild can leave a private
+`index.sqlite3.tmp-*` file containing history. Once no rebuild is running,
+you can discard leftover staging files.
 
 ## Development
 

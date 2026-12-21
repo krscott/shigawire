@@ -168,7 +168,7 @@ fn rejects_shared_or_redirected_directories_and_unrecognized_files() {
     let root = dir.path();
     let app = root.join("shigawire");
     let path = app.join("index.sqlite3");
-    let attempt = || rebuild_in(root, URL, || Ok(vec![]));
+    let attempt = || rebuild_in(root, URL, || panic!("must reject before scanning"));
     symlink(root, &app).unwrap();
     assert!(matches!(attempt(), Err(Error::UnsafeDirectory)));
     fs::remove_file(&app).unwrap();

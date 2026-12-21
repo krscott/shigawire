@@ -43,7 +43,12 @@ pub enum Error {
     Output,
 }
 
-fn bundle() -> Result<&'static Path, Error> {
+// Bump for changes to tokenization (including tokenizers crate updates),
+// windowing, pooling, normalization or cached vector format.
+#[cfg(unix)]
+pub(crate) const ENCODING: &[u8] = b"minilm-v1\0";
+
+pub(crate) fn bundle() -> Result<&'static Path, Error> {
     option_env!("SHIGAWIRE_MINILM")
         .map(Path::new)
         .filter(|path| path.is_absolute())

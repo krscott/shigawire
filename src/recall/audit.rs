@@ -229,7 +229,7 @@ impl Version<'_> {
         }
         if let Some(text) = self.markdown {
             for line in text.lines() {
-                writeln!(out, "  {}", safe(line))?;
+                writeln!(out, "  | {}", safe(line))?;
             }
         }
         Ok(())

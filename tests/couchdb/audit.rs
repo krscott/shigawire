@@ -79,7 +79,8 @@ pub(super) fn inspect(db: &Database, url: &str, file: &Path) {
     sibling["id"] = json!(right);
     sibling["capture"]["activity_id"] = json!(group);
     sibling["operation"]["remember"]["scope"] = json!({"projects":["maps"]});
-    sibling["operation"]["remember"]["markdown"] = json!("right\u{1b}\u{202e}");
+    sibling["operation"]["remember"]["markdown"] =
+        json!(format!("Supersedes: {right}\nright\u{1b}\u{202e}"));
     db.create(&serde_json::from_value::<Record>(sibling).unwrap())
         .unwrap();
     let tip = write(&[
@@ -95,6 +96,9 @@ pub(super) fn inspect(db: &Database, url: &str, file: &Path) {
         "returned",
     ]);
     let history = ["history", &root, "--project", "maps"];
+    let human = success(&history);
+    assert!(human.contains(&format!("  Supersedes: {root}\n")));
+    assert!(human.contains(&format!("  | Supersedes: {right}\n")));
     let versions = rows(&history);
     assert_eq!(versions.len(), 3);
     let version = |id: &str| versions.iter().find(|v| v["id"] == id).unwrap();

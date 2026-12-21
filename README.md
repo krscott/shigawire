@@ -45,8 +45,9 @@ Agents must avoid automatic resubmission in that case.
 
 ### Conversation sources
 
-`remember` and `correct` save the short Unix hostname, when available.
-They also look for these identifiers in the invoking process's environment.
+`remember`, `correct`, `forget` and `restore` save the short Unix hostname
+when available. They also look for these identifiers in the invoking
+process's environment.
 
 | Variable | Saved as |
 | --- | --- |
@@ -63,11 +64,12 @@ only explicit metadata is saved to avoid mixing conversations. Otherwise
 the CLI assumes supplied IDs refer to the current conversation.
 
 Pass the T3 environment ID with `--t3-environment` (available to T3 agents
-as `environmentId` from `t3_environment_read({})`). With both T3 IDs,
-`show` prints a link to reopen the thread. Supply `--model` and `--item-id`
-only when known. The CLI never looks up a transcript or contacts a harness.
+as `environmentId` from `t3_environment_read({})`). When a memory's source
+has both T3 IDs, `show` prints a link to reopen the thread. Supply `--model`
+and `--item-id` only when known. The CLI never looks up a transcript or
+contacts a harness.
 
-These fields and each separate `--source` citation replicate with the memory.
+These fields and each separate `--source` citation replicate with the operation.
 The generated link is only for display.
 
 ## List and show

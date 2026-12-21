@@ -305,6 +305,15 @@ fn cli(url: &str, file: &Path) -> Command {
     command
 }
 
+fn run_cli(url: &str, file: &Path, args: &[&str]) -> std::process::Output {
+    let mut command = cli(url, file);
+    command.args(args);
+    if matches!(args[0], "remember" | "correct" | "forget" | "restore") {
+        command.args(["--machine", "example-machine"]);
+    }
+    command.output().unwrap()
+}
+
 fn remember(db: &Database, url: &str, file: &Path) {
     use shigawire::{Author, Authorization, Operation, RecordId, Scope, Source};
     use std::io::Write;
@@ -621,14 +630,7 @@ fn correct(db: &Database, url: &str, file: &Path) {
         .unwrap()
         .unwrap()
     };
-    let run = |args: &[&str]| {
-        let mut command = cli(url, file);
-        command.args(args);
-        if matches!(args[0], "remember" | "correct") {
-            command.args(["--machine", "example-machine"]);
-        }
-        command.output().unwrap()
-    };
+    let run = |args: &[&str]| run_cli(url, file, args);
     let success = |args: &[&str]| {
         let result = run(args);
         assert!(result.status.success(), "{result:?}");
@@ -776,7 +778,7 @@ fn correct(db: &Database, url: &str, file: &Path) {
 fn forget(db: &Database, url: &str, file: &Path) {
     use shigawire::{Authorization, Operation};
 
-    let run = |args: &[&str]| cli(url, file).args(args).output().unwrap();
+    let run = |args: &[&str]| run_cli(url, file, args);
     let success = |args: &[&str]| {
         let result = run(args);
         assert!(result.status.success(), "{result:?}");
@@ -799,8 +801,6 @@ fn forget(db: &Database, url: &str, file: &Path) {
     let saved = json(&[
         "forget",
         &target,
-        "--machine",
-        "example",
         "--authorization",
         "approved",
         "--activity-id",
@@ -818,6 +818,10 @@ fn forget(db: &Database, url: &str, file: &Path) {
         }
     );
     assert_eq!(first.entry().capture.authorization, Authorization::Approved);
+    assert_eq!(
+        first.entry().capture.sources[0].machine.as_deref(),
+        Some("example-machine")
+    );
     assert_eq!(
         first.entry().capture.sources[1].reference.as_deref(),
         Some("guide")
@@ -848,12 +852,10 @@ fn forget(db: &Database, url: &str, file: &Path) {
         run(&["show", &missing])
     );
     let restored = success(&["restore", "--forget", &id(&first), "--item-id", "item"]);
-    assert_eq!(
-        read(&restored).entry().capture.sources[0]
-            .item_id
-            .as_deref(),
-        Some("item")
-    );
+    let restore = read(&restored);
+    let origin = &restore.entry().capture.sources[0];
+    assert_eq!(origin.machine.as_deref(), Some("example-machine"));
+    assert_eq!(origin.item_id.as_deref(), Some("item"));
     assert_eq!(success(&["forgotten", "--all-projects"]), "");
     assert_eq!(success(&["list", "--project", "other"]), "");
     let unknown = run(&["forget", &missing]);

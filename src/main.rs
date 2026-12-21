@@ -69,12 +69,6 @@ struct Input {
     /// Print a JSON object with id and activity_id.
     #[arg(long)]
     json: bool,
-    #[command(flatten)]
-    metadata: Metadata,
-}
-
-#[derive(clap::Args)]
-struct Metadata {
     /// Who wrote the memory: user, agent or agent-inference.
     #[arg(long, default_value = "user")]
     author: String,
@@ -146,13 +140,14 @@ fn memory_id(id: &str) -> Result<RecordId, &'static str> {
         .ok_or("expected a non-nil memory UUID")
 }
 
-impl Metadata {
-    fn record(
-        self,
-        markdown: String,
-        scope: Scope,
-        supersedes: BTreeSet<RecordId>,
-    ) -> Result<Record, &'static str> {
+struct Draft {
+    capture: Capture,
+    author: Author,
+    markdown: String,
+}
+
+impl Input {
+    fn read(self) -> Result<Draft, &'static str> {
         let author = match self.author.as_str() {
             "user" => Author::User,
             "agent" => Author::Agent,
@@ -191,26 +186,39 @@ impl Metadata {
             reference: Some(reference),
             ..Source::default()
         }));
-        let operation = Operation::Remember {
-            markdown,
-            author,
-            scope,
-            supersedes,
-        };
+        let markdown = markdown(self.markdown)?;
+        if markdown.trim().is_empty() {
+            return Err("memory Markdown cannot be blank");
+        }
         let captured_at_ms = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_err(|_| "system clock precedes the Unix epoch")?
             .as_millis()
             .try_into()
             .map_err(|_| "system clock out of range")?;
-        Record::new(
-            Capture {
+        Ok(Draft {
+            author,
+            markdown,
+            capture: Capture {
                 activity_id: ActivityId(activity_id),
                 captured_at_ms,
                 authorization,
                 sources,
             },
-            operation,
+        })
+    }
+}
+
+impl Draft {
+    fn record(self, scope: Scope, supersedes: BTreeSet<RecordId>) -> Result<Record, &'static str> {
+        Record::new(
+            self.capture,
+            Operation::Remember {
+                markdown: self.markdown,
+                author: self.author,
+                scope,
+                supersedes,
+            },
         )
     }
 }
@@ -282,9 +290,9 @@ fn run() -> Result<(), Failure> {
             } else {
                 Scope::Projects(project.into_iter().collect())
             };
-            let text = markdown(input.markdown)?;
-            let record = input.metadata.record(text, scope, BTreeSet::new())?;
-            return save(database().map_err(Failure::Rejected)?, record, input.json);
+            let json = input.json;
+            let record = input.read()?.record(scope, BTreeSet::new())?;
+            return save(database().map_err(Failure::Rejected)?, record, json);
         }
         Ok(Some(Command::Correct {
             id,
@@ -304,14 +312,14 @@ fn run() -> Result<(), Failure> {
             } else {
                 None
             };
+            let json = input.json;
             // Finish reading stdin before checking whether the parents are still visible.
-            let text = markdown(input.markdown)?;
+            let draft = input.read()?;
             let db = database().map_err(Failure::Rejected)?;
             let scope = projects
                 .correction_scope(&db, &parents, scope)
                 .map_err(Failure::Rejected)?;
-            let record = input.metadata.record(text, scope, parents)?;
-            return save(db, record, input.json);
+            return save(db, draft.record(scope, parents)?, json);
         }
         Ok(Some(Command::Show { id, options })) => {
             return options

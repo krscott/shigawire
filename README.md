@@ -82,13 +82,15 @@ or concurrent corrections. Only the named memories are superseded.
 ```
 
 Every ID must be visible under the same project selection as `show`.
+On `correct`, `--project` only selects memories to replace.
 The replacement inherits the full scope shared by the inputs. To change
 it, use `--global` or repeat `--to-project KEY` for the complete new set.
 You must choose one of these when the input scopes differ.
 
 The CLI checks local history after reading Markdown. Another writer can
-still act concurrently or offline. Use `list` after replication to find
-any separate corrections and name each one you want to consolidate.
+still act concurrently or offline. After replication, use `list --all-projects`
+to find separate corrections, even if their scopes changed. Pass
+`--all-projects` to `correct` to select across projects by ID.
 
 ## Development
 

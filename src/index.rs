@@ -30,6 +30,8 @@ pub enum Error {
         "expected an owned cache root without group or other write access and a private shigawire directory (0700)"
     )]
     UnsafeDirectory,
+    #[error("cache directory replaced during rebuild, retry with a stable cache location")]
+    DirectoryReplaced,
     #[error(
         "unrecognized index file or SQLite sidecar, inspect and move it aside before rebuilding"
     )]
@@ -103,6 +105,13 @@ fn rebuild_in(
         .map_err(|_| storage::Error::Conflict)?
         .visible;
     let file = NamedTempFile::new_in(&dir)?;
+    // Eviction can replace the directory while a scan holds the old lock.
+    // Check after creating the staging file, before writing any history.
+    let locked = lock.metadata()?;
+    let current = dir.symlink_metadata()?;
+    if (locked.dev(), locked.ino()) != (current.dev(), current.ino()) {
+        return Err(Error::DirectoryReplaced);
+    }
     let mut conn = Connection::open_with_flags(file.path(), OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     conn.execute_batch("PRAGMA temp_store = MEMORY; PRAGMA journal_mode = MEMORY;")?;
     let tx = conn.transaction()?;

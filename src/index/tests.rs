@@ -4,6 +4,13 @@ use super::*;
 
 const URL: &str = "http://127.0.0.1:5984/notes";
 
+fn private_root() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap()
+}
+
 fn fixture() -> [Record; 5] {
     serde_json::from_str(include_str!("../fixtures/v1.json")).unwrap()
 }
@@ -19,7 +26,7 @@ fn open(root: &Path) -> Connection {
 
 #[test]
 fn rebuild_resolves_all_projects_before_marking_visible_records() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_root();
     let root = root.path();
     let [restore, forget, correction, independent, target] = fixture();
     let mut history = vec![
@@ -59,7 +66,7 @@ fn rebuild_resolves_all_projects_before_marking_visible_records() {
 
 #[test]
 fn late_correction_connects_a_missing_forget_target() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_root();
     let [_, forget, correction, independent, target] = fixture();
     let mut forget = serde_json::json!(forget);
     forget["operation"]["forget"]["memory"] = serde_json::json!(correction.entry().id);
@@ -80,7 +87,7 @@ fn late_correction_connects_a_missing_forget_target() {
 
 #[test]
 fn failed_scan_and_id_conflicts_leave_previous_file_untouched() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_root();
     let root = dir.path();
     let path = root.join("shigawire/index.sqlite3");
     rebuild_in(root, URL, || Ok(fixture().into())).unwrap();
@@ -104,7 +111,7 @@ fn failed_scan_and_id_conflicts_leave_previous_file_untouched() {
 
 #[test]
 fn replaces_outdated_or_damaged_index_even_for_an_empty_source() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_root();
     let root = dir.path();
     let path = root.join("shigawire/index.sqlite3");
     rebuild_in(root, URL, || Ok(fixture().into())).unwrap();
@@ -140,8 +147,24 @@ fn replaces_outdated_or_damaged_index_even_for_an_empty_source() {
 }
 
 #[test]
+fn replacing_the_directory_during_a_scan_cannot_publish_stale_history() {
+    let root = private_root();
+    let root = root.path();
+    let result = rebuild_in(root, URL, || {
+        fs::rename(root.join("shigawire"), root.join("old")).unwrap();
+        rebuild_in(root, URL, || Ok(vec![])).unwrap();
+        Ok(fixture().into())
+    });
+    assert!(matches!(result, Err(Error::DirectoryReplaced)));
+    let count: i64 = open(root)
+        .query_row("SELECT count(*) FROM records", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[test]
 fn rejects_shared_or_redirected_directories_and_unrecognized_files() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_root();
     let root = dir.path();
     let app = root.join("shigawire");
     let path = app.join("index.sqlite3");

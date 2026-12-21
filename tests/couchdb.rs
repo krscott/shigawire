@@ -145,6 +145,7 @@ fn local_storage() {
         Database::new(&format!("{url}/{name}"), "writer", &file).unwrap()
     };
     remember(&database("cli"), &format!("{url}/cli"), &file);
+    recall(&database("recall"), &format!("{url}/recall"), &file, put);
     let db = database("notes");
     let records: Vec<Record> =
         serde_json::from_str(include_str!("../src/fixtures/v1.json")).unwrap();
@@ -415,4 +416,130 @@ fn remember(db: &Database, url: &str, file: &Path) {
     let error = String::from_utf8(result.stderr).unwrap();
     assert!(error.contains("access"), "{error}");
     assert!(!error.contains("private"));
+}
+
+fn recall(db: &Database, url: &str, file: &Path, put: impl Fn(&str, Value) -> Value) {
+    use shigawire::Operation;
+
+    let directory = tempfile::tempdir().unwrap();
+    let command = |program: &str| {
+        let mut command = Command::new(program);
+        command
+            .current_dir(directory.path())
+            .env_clear()
+            .env("PATH", env::var_os("PATH").unwrap())
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        command
+    };
+    assert!(
+        command("git")
+            .args(["init", "--quiet"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let run = |args: &[&str]| {
+        command(env!("CARGO_BIN_EXE_shigawire"))
+            .env("SHIGAWIRE_DATABASE_URL", url)
+            .env("SHIGAWIRE_USERNAME", "writer")
+            .env("SHIGAWIRE_PASSWORD_FILE", file)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let success = |args: &[&str]| {
+        let result = run(args);
+        assert!(result.status.success(), "{result:?}");
+        assert!(result.stderr.is_empty());
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let records: Vec<Record> =
+        serde_json::from_str(include_str!("../src/fixtures/v1.json")).unwrap();
+    let [_, forget, correction, global, original] = records.as_slice() else {
+        panic!()
+    };
+    let id = |r: &Record| r.entry().id.0.to_string();
+    let capture = &global.entry().capture;
+    let mut later = capture.clone();
+    later.captured_at_ms += 1;
+    let extra = Record::new(later, global.entry().operation.clone()).unwrap();
+    db.create(original).unwrap();
+    db.create(global).unwrap();
+    db.create(&extra).unwrap();
+    let initial = success(&["list", "--json"]);
+    let initial: Vec<Value> = serde_json::from_str(&initial).unwrap();
+    assert_eq!(initial.len(), 3);
+    assert_eq!(initial[0]["id"], id(&extra));
+    assert_eq!(initial[1]["id"], id(original));
+    assert_eq!(initial[2]["id"], id(global));
+    // Push the project correction past the first 32-row page.
+    for _ in 0..32 {
+        db.create(
+            &Record::new(
+                capture.clone(),
+                Operation::Forget {
+                    memory: extra.entry().id,
+                },
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    }
+    db.create(correction).unwrap();
+    assert_eq!(success(&["list", "--json"]), "[]\n");
+    let missing = run(&["show", &Uuid::new_v4().to_string()]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(missing.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("no visible memory"));
+    for record in [original, global, &extra, correction] {
+        assert_eq!(run(&["show", &id(record), "--json"]), missing);
+    }
+    let key = "example.org/team/maps";
+    let listed = success(&["list", "--include-project", key, "--json"]);
+    assert_eq!(listed, success(&["list", "--all-projects", "--json"]));
+    assert!(!listed.contains(&id(original)));
+    let shown = success(&["show", &id(correction), "--project", key, "--json"]);
+    assert!(
+        command("git")
+            .args([
+                "remote",
+                "add",
+                "origin",
+                "https://example.org/team/maps.git"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(listed, success(&["list", "--json"]));
+    assert_eq!(shown, success(&["show", &id(correction), "--json"]));
+    assert_eq!(success(&["list", "--project", "other", "--json"]), "[]\n");
+    let shown: Value = serde_json::from_str(&shown).unwrap();
+    assert_eq!(shown["id"], id(correction));
+    assert_eq!(shown["capture"], json!(correction.entry().capture));
+    assert_eq!(
+        serde_json::from_str::<Value>(&listed).unwrap(),
+        json!([shown])
+    );
+    let human = success(&["show", &id(correction), "--all-projects"]);
+    assert!(human.contains("2023-11-14"));
+    assert!(human.contains("example-session"));
+    assert!(human.contains("Use **metric**"));
+    db.create(forget).unwrap();
+    assert_eq!(run(&["show", &id(correction), "--all-projects"]), missing);
+    assert_eq!(success(&["list", "--all-projects"]), "");
+
+    let invalid = Uuid::new_v4();
+    put(
+        &format!("recall/{invalid}"),
+        json!({"record":{"version":"future"}}),
+    );
+    for args in [&["list"][..], &["show", &id(original)]] {
+        let result = run(args);
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stdout.is_empty());
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert!(error.contains("incompatible"));
+        assert!(!error.contains("future"));
+    }
 }

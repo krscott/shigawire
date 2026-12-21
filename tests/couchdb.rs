@@ -18,6 +18,9 @@ use shigawire::{
 use ureq::{Agent, http::StatusCode};
 use uuid::Uuid;
 
+#[path = "couchdb/keyword.rs"]
+mod keyword;
+
 struct Server(Child);
 
 impl Drop for Server {
@@ -144,6 +147,8 @@ fn local_storage() {
         );
         Database::new(&format!("{url}/{name}"), "writer", &file).unwrap()
     };
+    database("keyword");
+    keyword::exercise(&format!("{url}/keyword"), &file, put);
     remember(&database("cli"), &format!("{url}/cli"), &file);
     correct(&database("correct"), &format!("{url}/correct"), &file);
     forget(&database("forget"), &format!("{url}/forget"), &file);

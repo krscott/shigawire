@@ -208,29 +208,41 @@ fn rebuild_in(
     scan: impl FnOnce() -> Result<Vec<Record>, storage::Error>,
 ) -> Result<(), Error> {
     let mut scan = Some(scan);
-    update_in(root, url, Mode::Rebuild, |since, records| {
-        if let Some(scan) = scan.take() {
-            assert!(*since == Checkpoint::default());
-            records.extend(scan()?);
-        }
-        Ok(checkpoint("rebuilt"))
-    })
+    update_in(
+        root,
+        url,
+        Mode::Rebuild,
+        |_| Ok(()),
+        |since, records| {
+            if let Some(scan) = scan.take() {
+                assert!(*since == Checkpoint::default());
+                records.extend(scan()?);
+            }
+            Ok(checkpoint("rebuilt"))
+        },
+    )
 }
 
 fn refresh_in(root: &Path, since: &str, delta: Vec<Record>, end: &str) -> Result<(), Error> {
     let mut delta = Some(delta);
-    update_in(root, URL, Mode::Refresh, |position, records| {
-        if let Some(page) = delta.take() {
-            assert!(*position == checkpoint(since));
-            if !page.is_empty() {
-                records.extend(page);
-                return Ok(checkpoint("intermediate"));
+    update_in(
+        root,
+        URL,
+        Mode::Refresh,
+        |_| Ok(()),
+        |position, records| {
+            if let Some(page) = delta.take() {
+                assert!(*position == checkpoint(since));
+                if !page.is_empty() {
+                    records.extend(page);
+                    return Ok(checkpoint("intermediate"));
+                }
+            } else {
+                assert!(*position == checkpoint("intermediate"));
             }
-        } else {
-            assert!(*position == checkpoint("intermediate"));
-        }
-        Ok(checkpoint(end))
-    })
+            Ok(checkpoint(end))
+        },
+    )
 }
 
 fn rows(root: &Path) -> Vec<(String, bool)> {
@@ -277,11 +289,17 @@ fn empty_poll_saves_opaque_checkpoint_and_unchanged_poll_skips_publication() {
         before.metadata().unwrap().ino(),
         path.metadata().unwrap().ino()
     );
-    let result = update_in(root, URL, Mode::Refresh, |since, _| {
-        assert!(*since == checkpoint(token));
-        fs::remove_file(&path).unwrap();
-        Ok(since.clone())
-    });
+    let result = update_in(
+        root,
+        URL,
+        Mode::Refresh,
+        |_| Ok(()),
+        |since, _| {
+            assert!(*since == checkpoint(token));
+            fs::remove_file(&path).unwrap();
+            Ok(since.clone())
+        },
+    );
     assert!(matches!(result, Err(Error::IndexChanged)));
 }
 
@@ -295,15 +313,21 @@ fn interruption_and_conflicting_replay_preserve_the_last_complete_scan() {
     let before = fs::read(&path).unwrap();
     for error in [storage::Error::Transport, storage::Error::InvalidDocument] {
         let mut failure = Some(error);
-        let result = update_in(root, URL, Mode::Refresh, |since, records| {
-            if *since == checkpoint("rebuilt") {
-                records.push(forget.clone());
-                return Ok(checkpoint("partial"));
-            }
-            assert!(*since == checkpoint("partial"));
-            records.push(restore.clone());
-            Err(failure.take().unwrap())
-        });
+        let result = update_in(
+            root,
+            URL,
+            Mode::Refresh,
+            |_| Ok(()),
+            |since, records| {
+                if *since == checkpoint("rebuilt") {
+                    records.push(forget.clone());
+                    return Ok(checkpoint("partial"));
+                }
+                assert!(*since == checkpoint("partial"));
+                records.push(restore.clone());
+                Err(failure.take().unwrap())
+            },
+        );
         assert!(matches!(result, Err(Error::Source(_))));
         assert_eq!(fs::read(&path).unwrap(), before);
     }
@@ -327,7 +351,12 @@ fn wrong_source_version_and_damaged_caches_restart_from_zero() {
     rebuild_in(root, "http://127.0.0.1:5984/other", || Ok(vec![])).unwrap();
     refresh_in(root, "0", fixture().into(), "valid").unwrap();
     for damage in [
-        "PRAGMA user_version = 1",
+        "PRAGMA user_version = 2",
+        "DELETE FROM keywords",
+        "INSERT INTO keywords(rowid, markdown) VALUES (100, 'extra')",
+        "UPDATE keywords SET markdown = 'different'",
+        "DELETE FROM keywords_data",
+        "DROP TABLE keywords",
         "UPDATE source SET checkpoint = '\"now\"'",
         "UPDATE source SET checkpoint = '\"different\"'",
         "DELETE FROM records WHERE rowid = 2",

@@ -9,6 +9,11 @@ use shigawire::resolve::{Resolution, resolve};
 use shigawire::storage::{Checkpoint, Database, Error};
 use shigawire::{Author, Capture, Operation, Record, RecordId, Scope};
 
+#[cfg(unix)]
+mod keyword;
+#[cfg(unix)]
+pub use keyword::Keyword;
+
 #[derive(clap::Args)]
 pub struct Projects {
     /// Replace the current Git project with this exact key. Always include global memories.
@@ -213,32 +218,36 @@ fn selected<'a>(
     selection: &Recall,
     mut ids: BTreeSet<RecordId>,
 ) -> Vec<Memory<'a>> {
-    let mut memories = Vec::new();
-    for record in records {
+    let mut memories: Vec<_> = records
+        .iter()
+        .filter_map(Memory::from_record)
+        .filter(|m| ids.remove(&m.id) && selection.matches(m.scope))
+        .collect();
+    memories.sort_unstable_by_key(|m| (Reverse(m.capture.captured_at_ms), m.id));
+    memories
+}
+
+impl<'a> Memory<'a> {
+    fn from_record(record: &'a Record) -> Option<Self> {
         let entry = record.entry();
-        if let Operation::Remember {
+        let Operation::Remember {
             author,
             scope,
             markdown,
             ..
         } = &entry.operation
-            && ids.remove(&entry.id)
-            && selection.matches(scope)
-        {
-            memories.push(Memory {
-                id: entry.id,
-                capture: &entry.capture,
-                author: *author,
-                scope,
-                markdown,
-            });
-        }
+        else {
+            return None;
+        };
+        Some(Self {
+            id: entry.id,
+            capture: &entry.capture,
+            author: *author,
+            scope,
+            markdown,
+        })
     }
-    memories.sort_unstable_by_key(|m| (Reverse(m.capture.captured_at_ms), m.id));
-    memories
-}
 
-impl Memory<'_> {
     fn heading(&self) -> String {
         format!(
             "{}  {}  {}",

@@ -1,7 +1,7 @@
 # Shigawire
 
 Shigawire is an offline-first personal knowledge base in early development.
-The CLI saves and reads Markdown in a local CouchDB database without waiting for indexing or replication.
+The CLI saves Markdown in local CouchDB without waiting for indexing or replication.
 
 With Nix flakes enabled, run these commands from the repository root.
 
@@ -127,20 +127,45 @@ still act concurrently or offline. After replication, use `list --all-projects`
 to find separate corrections, even if their scopes changed. Pass
 `--all-projects` to `correct` to select across projects by ID.
 
+## Recall
+
+On Unix, search Markdown with the same database settings and project options
+as `list`. By default this includes global memories and the current Git project.
+
+```sh
+./result/bin/shigawire recall 'height units' --limit 5
+./result/bin/shigawire recall 'LUX-471' --include-project example.org/team/maps --json
+./result/bin/shigawire recall --keyword-only -- '--dry-run'
+```
+
+Keyword search is the default. It uses local SQLite FTS5 without loading a
+model or fetching sources. Quote the query as one argument (up to 4096 bytes
+and 64 whitespace-separated terms). Any term can match. Punctuation usually
+separates adjacent tokens within a term, so `LUX-471` also finds `lux 471`.
+FTS operators are ordinary text. Arguments may appear in process listings
+and shell history.
+
+Results show full memories as in `show`, or a JSON array with `--json`.
+The default limit is 10 (range 1–100). Only selected visible memories can
+take a result slot. BM25 relevance uses word statistics across all visible
+projects, with ties broken by ascending ID.
+
 ## Local index
 
-On Unix, `shigawire::index::refresh(&db)` polls local CouchDB through the
-first empty changes page. It validates the local history in memory and
-fetches only changes since the saved checkpoint. A missing, incompatible
-or damaged cache, or a different database URL, starts a full scan. After
-replacing, restoring or purging the database at the same URL, **call
-`shigawire::index::rebuild(&db)`** to force a full scan.
+**After replacing, restoring or purging CouchDB at the same URL, run
+`./result/bin/shigawire reindex` before recall.** This rebuilds the entire
+index from local history. No initial setup is required.
+
+Each `recall` validates the local cache and polls local CouchDB from the saved
+checkpoint through the first empty changes page. A missing, incompatible
+or damaged cache, or a different database URL, starts a full scan. A failed
+refresh returns an error without serving cached results. Capture and direct
+reads such as `list` and `show` remain independent of the index.
 
 Changes cause visibility to be recomputed across all projects. History,
-visibility and the checkpoint are published together by replacing
-`$XDG_CACHE_HOME/shigawire/index.sqlite3` (default
-`~/.cache/shigawire/index.sqlite3`). If an update fails, treat the previous
-index as stale and retry. Capture and CLI reads are independent of the index.
+visibility, the keyword index of visible memories and the checkpoint are
+published together by replacing `$XDG_CACHE_HOME/shigawire/index.sqlite3`
+(default `~/.cache/shigawire/index.sqlite3`).
 
 Use a trusted, user-owned cache root. The private directory (0700) and file
 (0600) contain the database URL and plaintext history, including forgotten

@@ -310,7 +310,7 @@ fn remember(db: &Database, url: &str, file: &Path) {
 
     let command = || {
         let mut command = cli(url, file);
-        command.arg("remember");
+        command.args(["remember", "--machine", "example-machine"]);
         command
     };
     let read = |id: &str| {
@@ -322,7 +322,13 @@ fn remember(db: &Database, url: &str, file: &Path) {
     let first = read(std::str::from_utf8(&result.stdout).unwrap().trim());
     let entry = first.entry();
     assert_eq!(entry.capture.authorization, Authorization::Requested);
-    assert!(entry.capture.sources.is_empty());
+    assert_eq!(
+        entry.capture.sources,
+        [Source {
+            machine: Some("example-machine".into()),
+            ..Source::default()
+        }]
+    );
     assert_eq!(
         entry.operation,
         Operation::Remember {
@@ -335,8 +341,16 @@ fn remember(db: &Database, url: &str, file: &Path) {
 
     let activity = entry.capture.activity_id.0.to_string();
     let text = "# Units\n\nUse **metres**.\n";
+    let session = "12345678-1234-4123-8123-123456789abc";
     let mut child = command()
+        .env("CODEX_THREAD_ID", session)
+        .env("CODEX_SESSION_ID", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+        .env("T3CODE_THREAD_ID", "thread:example")
         .args([
+            "--t3-environment",
+            "test/team",
+            "--model",
+            "example-model",
             "--json",
             "--author",
             "agent",
@@ -377,8 +391,14 @@ fn remember(db: &Database, url: &str, file: &Path) {
         saved.capture.sources,
         [
             Source {
+                machine: Some("example-machine".into()),
+                harness: Some("codex".into()),
+                native_session: Some(session.into()),
+                model: Some("example-model".into()),
+                t3_environment: Some("test/team".into()),
+                t3_thread: Some("thread:example".into()),
                 item_id: Some("item".into()),
-                ..Source::default()
+                reference: None,
             },
             Source {
                 reference: Some("https://example.org/units".into()),
@@ -543,6 +563,7 @@ fn recall(db: &Database, url: &str, file: &Path, put: impl Fn(&str, Value) -> Va
     let human = success(&["show", &id(correction), "--all-projects"]);
     assert!(human.contains("2023-11-14"));
     assert!(human.contains("example-session"));
+    assert!(human.contains("T3: https://app.t3.codes/threads/example-environment/example-thread"));
     assert!(human.contains("Use **metric**"));
     db.create(forget).unwrap();
     assert_eq!(run(&["show", &id(correction), "--all-projects"]), missing);
@@ -606,8 +627,14 @@ fn correct(db: &Database, url: &str, file: &Path) {
     let key = "example.org/team/maps";
     let activity = id(&original);
     let mut child = cli(url, file)
+        .env("T3CODE_THREAD_ID", "thread:other")
+        .env("CODEX_THREAD_ID", "invalid")
         .args([
             "correct",
+            "--machine",
+            "example-machine",
+            "--t3-thread",
+            "explicit",
             "--id",
             &id(&left),
             "--project",
@@ -635,8 +662,11 @@ fn correct(db: &Database, url: &str, file: &Path) {
     let updated = read(output["id"].as_str().unwrap());
     let entry = updated.entry();
     assert_eq!(entry.capture.authorization, Authorization::Approved);
-    assert_eq!(entry.capture.sources.len(), 1);
-    assert_eq!(entry.capture.sources[0].reference.as_deref(), Some("guide"));
+    assert_eq!(entry.capture.sources.len(), 2);
+    let origin = &entry.capture.sources[0];
+    assert_eq!(origin.t3_thread.as_deref(), Some("explicit"));
+    assert!(origin.native_session.is_none());
+    assert_eq!(entry.capture.sources[1].reference.as_deref(), Some("guide"));
     let scope = Scope::Projects([key.into(), "example.org/team/atlas".into()].into());
     assert_eq!(
         entry.operation,

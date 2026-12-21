@@ -180,6 +180,9 @@ impl Memory<'_> {
         )?;
         for source in &self.capture.sources {
             writeln!(out, "Source: {}", json(source))?;
+            if let Some(link) = crate::origin::t3_link(source) {
+                writeln!(out, "T3: {link}")?;
+            }
         }
         writeln!(out)?;
         for line in self.markdown.lines() {

@@ -43,6 +43,30 @@ before submitting again to avoid duplicates. Exit code 3 means the record
 may already be saved, including when writing the result to stdout failed.
 Agents must avoid automatic resubmission in that case.
 
+### Conversation sources
+
+`remember` and `correct` save the short Unix hostname, when available.
+They also look for these identifiers in the invoking process's environment.
+
+| Variable | Saved as |
+| --- | --- |
+| `CODEX_THREAD_ID` | Harness `codex` and native conversation UUID |
+| `CLAUDE_CODE_SESSION_ID` | Harness `claude-code` and native session UUID |
+| `T3CODE_THREAD_ID` | T3 thread ID |
+
+Missing or malformed values are skipped. If both harnesses are present,
+specify `--harness` to select one. The CLI ignores `CODEX_SESSION_ID`,
+which can differ from the conversation ID. Use `--machine`, `--harness`,
+`--native-session` and `--t3-thread` to supply or override values.
+
+Pass the T3 environment ID with `--t3-environment` (available to T3 agents
+as `environmentId` from `t3_environment_read({})`). With both T3 IDs,
+`show` prints a link to reopen the thread. Supply `--model` and `--item-id`
+only when known. The CLI never looks up a transcript or contacts a harness.
+
+These fields and each separate `--source` citation replicate with the memory.
+The generated link is only for display.
+
 ## List and show
 
 Use the same database settings as `remember`.

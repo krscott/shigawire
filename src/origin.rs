@@ -1,0 +1,226 @@
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use shigawire::Source;
+
+/// Optional provenance for a single session item.
+#[derive(clap::Args, Default)]
+#[command(next_help_heading = "Session source")]
+pub struct Origin {
+    /// Machine where the memory originated (defaults to the short hostname).
+    #[arg(long)]
+    machine: Option<String>,
+    /// Agent runtime (auto-detected for Codex and Claude Code).
+    #[arg(long)]
+    harness: Option<String>,
+    /// Model that produced the memory.
+    #[arg(long)]
+    model: Option<String>,
+    /// Session ID assigned by the harness.
+    #[arg(long)]
+    native_session: Option<String>,
+    /// T3 environment ID for the thread.
+    #[arg(long)]
+    t3_environment: Option<String>,
+    /// T3 thread ID (defaults to T3CODE_THREAD_ID).
+    #[arg(long)]
+    t3_thread: Option<String>,
+    /// Specific message or session item ID.
+    #[arg(long)]
+    item_id: Option<String>,
+}
+
+impl Origin {
+    pub fn sources(self, references: Vec<String>) -> Vec<Source> {
+        let origin = self.resolve(machine, |name| std::env::var(name).ok());
+        let mut sources = Vec::new();
+        if origin != Source::default() {
+            sources.push(origin);
+        }
+        sources.extend(references.into_iter().map(|reference| Source {
+            reference: Some(reference),
+            ..Source::default()
+        }));
+        sources
+    }
+
+    fn resolve(
+        mut self,
+        machine: impl FnOnce() -> Option<String>,
+        var: impl Fn(&str) -> Option<String>,
+    ) -> Source {
+        // A nested harness can inherit another session. Only fill in a unique
+        // pair consistent with any explicit session or harness.
+        let mut candidates = [
+            ("codex", "CODEX_THREAD_ID"),
+            ("claude-code", "CLAUDE_CODE_SESSION_ID"),
+        ]
+        .into_iter()
+        .filter(|(name, _)| {
+            self.harness
+                .as_ref()
+                .is_none_or(|h| h.eq_ignore_ascii_case(name))
+        })
+        .filter_map(|(name, key)| {
+            let id = var(key)?;
+            uuid::NonNilUuid::new(id.parse().ok()?)?;
+            (id.len() == 36).then_some((name, id))
+        })
+        .filter(|(_, id)| self.native_session.as_ref().is_none_or(|s| s == id));
+        if let (Some((name, id)), None) = (candidates.next(), candidates.next()) {
+            self.harness.get_or_insert_with(|| name.into());
+            self.native_session = Some(id);
+        }
+
+        Source {
+            machine: self.machine.or_else(machine),
+            harness: self.harness,
+            model: self.model,
+            native_session: self.native_session,
+            t3_environment: self.t3_environment,
+            t3_thread: self.t3_thread.or_else(|| {
+                var("T3CODE_THREAD_ID").filter(|id| {
+                    id.len() <= 512
+                        && id.bytes().any(|b| b.is_ascii_alphanumeric())
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
+                })
+            }),
+            item_id: self.item_id,
+            reference: None,
+        }
+    }
+}
+
+#[cfg(unix)]
+fn machine() -> Option<String> {
+    let system = rustix::system::uname();
+    let name = system.nodename().to_str().ok()?.split('.').next()?;
+    (name.bytes().any(|b| b.is_ascii_alphanumeric())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)))
+    .then(|| name.to_owned())
+}
+
+#[cfg(not(unix))]
+fn machine() -> Option<String> {
+    None
+}
+
+pub fn t3_link(source: &Source) -> Option<String> {
+    const ESCAPE: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'_')
+        .remove(b'.')
+        .remove(b'~');
+    let environment = source.t3_environment.as_deref()?;
+    let thread = source.t3_thread.as_deref()?;
+    // URL parsers normalize whole dot segments even when percent encoded.
+    if [environment, thread]
+        .iter()
+        .any(|s| matches!(*s, "." | ".."))
+    {
+        return None;
+    }
+    Some(format!(
+        "https://app.t3.codes/threads/{}/{}",
+        utf8_percent_encode(environment, ESCAPE),
+        utf8_percent_encode(thread, ESCAPE)
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SESSION: &str = "12345678-1234-4123-8123-123456789abc";
+
+    #[test]
+    fn missing_and_malformed_metadata_are_optional() {
+        for value in [
+            None,
+            Some(""),
+            Some(" "),
+            Some("a\nb"),
+            Some("https://example.org"),
+            Some("/path"),
+            Some(&"a".repeat(513)[..]),
+        ] {
+            let source = Origin::default().resolve(|| None, |_| value.map(String::from));
+            assert_eq!(source, Source::default());
+        }
+        let source = Origin::default().resolve(
+            || Some("example".into()),
+            |key| matches!(key, "CODEX_SESSION_ID" | "CODEX_TOOL_CALL_ID").then(|| SESSION.into()),
+        );
+        assert_eq!(
+            source,
+            Source {
+                machine: Some("example".into()),
+                ..Source::default()
+            }
+        );
+    }
+
+    #[test]
+    fn infer_only_unambiguous_native_sessions() {
+        let both = |key: &str| match key {
+            "CLAUDE_CODE_SESSION_ID" => Some(SESSION.into()),
+            "CODEX_THREAD_ID" => Some("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into()),
+            _ => None,
+        };
+        assert_eq!(Origin::default().resolve(|| None, both), Source::default());
+        let claude = Origin::default().resolve(
+            || None,
+            |key| (key == "CLAUDE_CODE_SESSION_ID").then(|| SESSION.into()),
+        );
+        assert_eq!(claude.harness.as_deref(), Some("claude-code"));
+        assert_eq!(claude.native_session.as_deref(), Some(SESSION));
+        let explicit = Origin {
+            harness: Some("claude-code".into()),
+            ..Origin::default()
+        };
+        assert_eq!(explicit.resolve(|| None, both), claude);
+    }
+
+    #[test]
+    fn explicit_metadata_wins_and_does_not_mix_harnesses() {
+        let ambient = |key: &str| (key == "CODEX_THREAD_ID").then(|| SESSION.into());
+        let origin = Origin {
+            harness: Some("other".into()),
+            machine: Some("example".into()),
+            ..Origin::default()
+        };
+        let source = origin.resolve(|| panic!(), ambient);
+        assert_eq!(source.machine.as_deref(), Some("example"));
+        assert_eq!(source.harness.as_deref(), Some("other"));
+        assert!(source.native_session.is_none());
+
+        let origin = Origin {
+            native_session: Some("explicit".into()),
+            ..Origin::default()
+        };
+        let source = origin.resolve(|| None, ambient);
+        assert_eq!(source.native_session.as_deref(), Some("explicit"));
+        assert!(source.harness.is_none());
+    }
+
+    #[test]
+    fn link_requires_two_segments_and_never_adds_an_item_anchor() {
+        let mut source = Source {
+            t3_thread: Some("thread:#?%/é".into()),
+            item_id: Some("item".into()),
+            ..Source::default()
+        };
+        assert_eq!(t3_link(&source), None);
+        source.t3_environment = Some("a b/\\%".into());
+        assert_eq!(
+            t3_link(&source).as_deref(),
+            Some("https://app.t3.codes/threads/a%20b%2F%5C%25/thread%3A%23%3F%25%2F%C3%A9")
+        );
+        source.t3_thread = Some("..".into());
+        assert_eq!(t3_link(&source), None);
+        source.t3_thread = None;
+        assert_eq!(t3_link(&source), None);
+    }
+}

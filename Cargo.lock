@@ -788,6 +788,8 @@ dependencies = [
  "log",
  "once_cell",
  "ort",
+ "percent-encoding",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

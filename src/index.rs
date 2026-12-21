@@ -141,6 +141,8 @@ fn rebuild_in(
     tx.commit()?;
     conn.close().map_err(|(_, error)| error)?;
     check_destination(&path)?;
+    // A cache migration may have copied the staging file mid-transaction.
+    file.reopen()?;
     file.persist(path).map_err(|e| e.error)?;
     Ok(())
 }

@@ -4,7 +4,7 @@ use super::*;
 
 const URL: &str = "http://127.0.0.1:5984/notes";
 
-fn private_root() -> tempfile::TempDir {
+pub(super) fn private_root() -> tempfile::TempDir {
     tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
@@ -163,6 +163,21 @@ fn replacing_the_directory_during_a_scan_cannot_publish_stale_history() {
 }
 
 #[test]
+fn switching_the_cache_root_symlink_during_a_scan_is_detected() {
+    let first = private_root();
+    let second = private_root();
+    let alias = first.path().join("link");
+    symlink(first.path(), &alias).unwrap();
+    rebuild_in(second.path(), URL, || Ok(vec![])).unwrap();
+    let result = rebuild_in(&alias, URL, || {
+        fs::remove_file(&alias).unwrap();
+        symlink(second.path(), &alias).unwrap();
+        Ok(fixture().into())
+    });
+    assert!(matches!(result, Err(Error::DirectoryReplaced)));
+}
+
+#[test]
 fn rejects_shared_or_redirected_directories_and_unrecognized_files() {
     let dir = private_root();
     let root = dir.path();
@@ -202,7 +217,7 @@ fn checkpoint(token: &str) -> Checkpoint {
     Checkpoint::try_from(token.to_owned()).unwrap()
 }
 
-fn rebuild_in(
+pub(super) fn rebuild_in(
     root: &Path,
     url: &str,
     scan: impl FnOnce() -> Result<Vec<Record>, storage::Error>,

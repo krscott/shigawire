@@ -132,6 +132,35 @@ Both writes accept the activity, authorization and source options of
 `remember` and follow its output and retry rules. The returned ID identifies
 the new Forget or Restore operation.
 
+## History and activity
+
+```sh
+./result/bin/shigawire history "$id"
+./result/bin/shigawire history "$id" --include-forgotten --json
+./result/bin/shigawire activity
+./result/bin/shigawire activity --activity-id "$activity_id" --project example.org/team/maps --json
+```
+
+`history` starts from any selected memory ID and follows corrections in both
+directions, including concurrent branches and consolidations. Links can cross
+projects. Both commands use the project options of `show` and print only
+selected versions, project keys and links. Forget and Restore appear through
+their selected direct targets. Forgotten versions show their IDs and current
+status but omit text (`markdown: null` in JSON) unless you pass `--include-forgotten`.
+
+`--json` returns an array with one row per local operation. Each row includes
+`id`, `activity_id`, `captured_at_ms` and `operation`. Rows sort by capture time,
+oldest first, then ID. `activity` keeps each group together, ordered by its
+first selected row. Use `supersedes` links to trace corrections across clocks.
+
+For related writes, pass the same `--activity-id` and save each exit status
+and JSON receipt. Each write is atomic and independent. A later rejection
+(exit 1 or argument error 2) leaves earlier successes (exit 0) saved. On
+exit 3, check the reported operation ID before resubmitting. Compare IDs
+with `activity` using the right projects. Local history cannot tell how many
+writes you intended, which failed or were never submitted, or what has yet
+to replicate.
+
 ## Correct
 
 Write a complete replacement using the same Markdown, metadata, output and
@@ -201,6 +230,19 @@ Use a trusted, user-owned cache root. The private directory (0700) and file
 records. If the index is unrecognizable or SQLite sidecars are present,
 inspect and move them aside privately before retrying. Once no update is
 running, you can discard leftover private `index.sqlite3.tmp-*` files.
+
+### Vector search
+
+On Unix, pass a loaded MiniLM session, query, visible in-scope ID-to-Markdown
+map and limit (1–100) to `shigawire::index::vectors::search`. It ranks only
+those inputs and reports how many produced no tokens. Errors return no ranking.
+
+The separate private `shigawire/vectors/cache.sqlite3` under the cache root
+retains embeddings and hashes, including for forgotten memories. Identical
+Markdown shares a vector within one encoder version. Damaged vectors are
+recomputed on demand. Keep the cache directory stable during search.
+If the database is unreadable or recovery fails, stop vector searches and
+move the `vectors` directory aside privately. The next search recreates it.
 
 ## Development
 

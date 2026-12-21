@@ -13,6 +13,7 @@ use shigawire::{Author, Capture, Operation, Record, RecordId, Scope};
 mod keyword;
 #[cfg(unix)]
 pub use keyword::Keyword;
+pub mod audit;
 
 #[derive(clap::Args)]
 pub struct Projects {

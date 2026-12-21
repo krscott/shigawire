@@ -7,7 +7,7 @@ use super::*;
     requires btree_set_inv(old(named)), btree_set_wf(ids)
     ensures btree_set_inv(final(named)), final(named)@ == old(named)@.union(ids@)
 ))]
-fn add_parents(named: &mut BTreeSet<RecordId>, ids: &BTreeSet<RecordId>) {
+pub(super) fn insert_all(named: &mut BTreeSet<RecordId>, ids: &BTreeSet<RecordId>) {
     #[cfg_attr(verus_keep_ghost, verus_spec(it =>
         invariant
             btree_set_inv(named),
@@ -19,8 +19,7 @@ fn add_parents(named: &mut BTreeSet<RecordId>, ids: &BTreeSet<RecordId>) {
         named.insert(*id);
         #[cfg(verus_keep_ghost)]
         proof! {
-            it.history().unref().lemma_push_to_set_commute(*id);
-            assert(it.history().push(id).unref() =~= it.history().unref().push(*id));
+            advance_ids(it.history(), id);
             assert(named@ =~= old(named)@.union(it.history().push(id).unref().to_set()));
         }
     }
@@ -52,7 +51,7 @@ pub(super) fn supersession(
             assert(records@.kv_pairs().contains((*_id, *record)));
         }
         if let Some(ids) = parents(record) {
-            add_parents(&mut named, ids);
+            insert_all(&mut named, ids);
         }
     }
 

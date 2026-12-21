@@ -10,7 +10,6 @@ pub(super) fn exercise(url: &str, file: &Path, put: impl Fn(&str, Value) -> Valu
             .current_dir(dir.path())
             .env("PATH", env::var_os("PATH").unwrap())
             .env("XDG_CACHE_HOME", dir.path())
-            .env("SHIGAWIRE_MINILM", dir.path().join("absent"))
             .args(args)
             .output()
             .unwrap()
@@ -18,7 +17,7 @@ pub(super) fn exercise(url: &str, file: &Path, put: impl Fn(&str, Value) -> Valu
     let success = |args: &[&str]| {
         let result = run(args);
         assert!(result.status.success(), "{result:?}");
-        assert!(result.stderr.is_empty());
+        assert!(result.stderr.is_empty(), "{result:?}");
         String::from_utf8(result.stdout)
             .unwrap()
             .trim_end()
@@ -28,7 +27,11 @@ pub(super) fn exercise(url: &str, file: &Path, put: impl Fn(&str, Value) -> Valu
     let original = success(&["remember", "--machine", "test", "reference"]);
     let cache = dir.path().join("shigawire/index.sqlite3");
     assert!(!cache.exists());
+    let vectors = dir.path().join("shigawire/vectors");
+    assert!(success(&["recall", "--keyword-only", "reference"]).contains(&original));
+    assert!(!vectors.exists());
     assert!(success(&["recall", "reference"]).contains(&original));
+    assert!(vectors.join("cache.sqlite3").exists());
     assert!(cache.exists());
     let text = "reference \u{1b}[2J\u{202e}LUX-471";
     let new = success(&[
@@ -95,13 +98,79 @@ pub(super) fn exercise(url: &str, file: &Path, put: impl Fn(&str, Value) -> Valu
     success(&["restore", "--machine", "test", "--forget", &forget]);
     assert_eq!(success(&query), output);
     let previous = fs::File::open(&cache).unwrap();
+    fs::rename(&vectors, dir.path().join("old-vectors")).unwrap();
     success(&["reindex"]);
+    assert!(!vectors.exists());
     use std::os::unix::fs::MetadataExt;
     assert_ne!(
         previous.metadata().unwrap().ino(),
         cache.metadata().unwrap().ino()
     );
     assert_eq!(success(&query), output);
+    assert!(vectors.join("cache.sqlite3").exists());
+
+    let accessible = success(&[
+        "remember",
+        "--machine",
+        "test",
+        "Give visitors who cannot climb stairs the brass key for the freight lift.",
+    ]);
+    let question = "wheelchair upstairs";
+    assert_eq!(
+        success(&["recall", question, "--keyword-only", "--json"]),
+        "[]"
+    );
+    let first = |query| -> Value {
+        let result = success(&["recall", query, "--limit", "1", "--json"]);
+        let hits: Vec<Value> = serde_json::from_str(&result).unwrap();
+        assert_eq!(hits.len(), 1);
+        hits[0]["id"].clone()
+    };
+    assert_eq!(first(question), accessible);
+    assert_eq!(first("LUX-471"), new);
+
+    let no_tokens = run(&["recall", "\u{200b}", "--json"]);
+    assert!(no_tokens.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&no_tokens.stdout).unwrap(),
+        json!([])
+    );
+    assert!(String::from_utf8_lossy(&no_tokens.stderr).contains("query has no MiniLM tokens"));
+
+    // A tokenless memory must not displace usable semantic hits.
+    success(&["remember", "--machine", "test", "\u{200b}"]);
+    let partial = run(&["recall", question, "--json"]);
+    assert!(partial.status.success());
+    let hits: Vec<Value> = serde_json::from_slice(&partial.stdout).unwrap();
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0]["id"], accessible);
+    let warning = String::from_utf8(partial.stderr).unwrap();
+    assert!(warning.contains("skipped 1"));
+    assert!(!warning.contains(question));
+
+    fs::rename(&vectors, dir.path().join("new-vectors")).unwrap();
+    fs::write(&vectors, "blocked").unwrap();
+    let fresh = success(&["remember", "--machine", "test", "private-note ABC-702"]);
+    let fallback = run(&["recall", "ABC-702", "--json"]);
+    assert!(fallback.status.success());
+    let exact = success(&["recall", "ABC-702", "--keyword-only", "--json"]);
+    assert!(exact.contains(&fresh));
+    assert_eq!(
+        String::from_utf8(fallback.stdout).unwrap().trim_end(),
+        exact
+    );
+    let warning = String::from_utf8(fallback.stderr).unwrap();
+    assert!(warning.contains("keyword results only"));
+    assert!(!warning.contains("ABC-702") && !warning.contains("private-note"));
+    // A warning write failure must not prevent JSON output.
+    let silent = cli(url, file)
+        .env("XDG_CACHE_HOME", dir.path())
+        .stderr(fs::File::open(&vectors).unwrap())
+        .args(["recall", "ABC-702", "--all-projects", "--json"])
+        .output()
+        .unwrap();
+    assert!(silent.status.success());
+    assert_eq!(String::from_utf8(silent.stdout).unwrap().trim_end(), exact);
     for limit in ["0", "101"] {
         let failed = run(&["recall", "private-query", "--limit", limit]);
         assert!(!failed.status.success());

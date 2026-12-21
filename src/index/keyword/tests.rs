@@ -30,14 +30,16 @@ fn literal_queries_scope_and_rank_on_fresh_and_reused_index() {
         .unwrap();
     let global = Recall::Projects(Default::default());
     let selected = Recall::Projects([key.to_string()].into());
-    let verify = |conn: &Connection| {
+    let verify = |snapshot: Snapshot| {
         let dir = File::open(root.path().join("shigawire")).unwrap();
         assert!(matches!(
             dir.try_lock(),
             Err(std::fs::TryLockError::WouldBlock)
         ));
         let find = |selection, text, limit| {
-            search(conn, selection, &expression(text).unwrap(), limit).unwrap()
+            search(snapshot.clone(), selection, &expression(text).unwrap())
+                .unwrap()
+                .finish(None, limit)
         };
         assert_eq!(
             find(&Recall::All, "LUX-471", 1),
@@ -102,4 +104,29 @@ fn reject_blank_nul_and_oversized_queries() {
     for query in ["  ", "a\0b", &"x-".repeat(65), &"Ω".repeat(129)] {
         assert!(matches!(expression(query), Err(Error::InvalidQuery)));
     }
+}
+
+#[test]
+fn fusion_rewards_overlap_ignores_raw_scores_and_breaks_ties_by_id() {
+    let [a, b, c, d] =
+        [1, 2, 3, 4].map(|n| RecordId(uuid::NonNilUuid::new(uuid::Uuid::from_u128(n)).unwrap()));
+    assert_eq!(
+        fuse(&[b, a, c], &[(d, 0.99), (c, 0.98), (a, -0.1)]),
+        [a, c, b, d]
+    );
+    assert_eq!(fuse(&[b, a], &[(a, 0.01)]), [a, b]);
+    assert_eq!(fuse(&[], &[(c, 1.), (a, 0.)]), [c, a]);
+}
+
+#[test]
+fn equal_reciprocal_sums_from_different_ranks_tie_by_id() {
+    let id = |n| RecordId(uuid::NonNilUuid::new(uuid::Uuid::from_u128(n)).unwrap());
+    let mut keywords: Vec<_> = (3..=14).map(id).collect();
+    let mut semantic: Vec<_> = (15..=53).map(|n| (id(n), 0.)).collect();
+    // 1/72 + 1/88 = 1/66 + 1/99 = 5/198.
+    keywords[11] = id(1);
+    semantic[27].0 = id(1);
+    keywords[5] = id(2);
+    semantic[38].0 = id(2);
+    assert_eq!(&fuse(&keywords, &semantic)[..2], &[id(1), id(2)]);
 }

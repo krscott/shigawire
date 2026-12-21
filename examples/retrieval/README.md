@@ -52,12 +52,13 @@ The default Nix package bundles the pinned
 [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)
 model (Apache-2.0), its tokenizer and CPU ONNX Runtime in
 `result/share/shigawire/`. Nix supplies the absolute bundle path at compile
-time. The CLI and the scorer above never load it.
+time. Default `recall` uses this bundle. The scorer and `recall --keyword-only`
+never load it.
 
 Call `shigawire::embedding::MiniLm::load()?` once and reuse the session.
 Pass one unprefixed query or memory to `embed`. Text that produces no tokens
-returns an error. A plain Cargo build without the Nix bundle still supports
-the CLI and returns `MissingBundle` from `MiniLm::load()`.
+returns an error. In a plain Cargo build without the Nix bundle,
+`MiniLm::load()` returns `MissingBundle` and recall falls back to keyword search.
 
 The encoder disables fixed padding and 128-token truncation. To fit the
 [sentence model's 256-token limit](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/blob/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/sentence_bert_config.json),

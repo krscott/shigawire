@@ -3,6 +3,8 @@
 //! require a new version so older readers fail closed.
 
 pub mod embedding;
+#[cfg(unix)]
+pub mod index;
 pub mod project;
 pub mod resolve;
 

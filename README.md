@@ -1,7 +1,7 @@
 # Shigawire
 
 Shigawire is an offline-first personal knowledge base in early development.
-The CLI saves Markdown to a local CouchDB database without waiting for indexing or replication.
+The CLI saves and reads Markdown in a local CouchDB database without waiting for indexing or replication.
 
 With Nix flakes enabled, run these commands from the repository root.
 
@@ -43,6 +43,31 @@ before submitting again to avoid duplicates. Exit code 3 means the record
 may already be saved, including when writing the result to stdout failed.
 Agents must avoid automatic resubmission in that case.
 
+## List and show
+
+Use the same database settings as `remember`.
+
+```sh
+./result/bin/shigawire list
+./result/bin/shigawire show "$id" --project example.org/team/maps
+./result/bin/shigawire list --include-project example.org/team/atlas --json
+```
+
+Both commands include global memories and the current Git project, or just
+global memories if Git discovery fails. Use `--project KEY` to replace the
+detected project, repeat `--include-project KEY` to add projects, or use
+`--all-projects` alone to include every project. Keys match exactly.
+
+Each read scans local history into memory and resolves corrections and
+forgetting across all projects. A missing, hidden, superseded or out-of-scope
+ID gives the same error. Concurrent corrections remain separate.
+
+`list` shows UTC dates, IDs, scopes and previews, newest capture first
+with ties by ascending ID. Copy an ID into `show` for the text and sources.
+`--json` returns full memories as an array for `list` or one object for
+`show`, with `id`, `author`, `scope`, `markdown` and `capture` (including
+`captured_at_ms` in Unix milliseconds).
+
 ## Development
 
 Enter the Rust development shell with `nix develop`.
@@ -59,9 +84,9 @@ just check
 builds and smoke-tests the Nix package. Formatting and shell checks cover
 tracked files, so stage new files to include them.
 
-Run the storage integration test separately with a disposable, loopback-only
-CouchDB server. It creates temporary credentials and data and needs no existing
-server.
+Run the storage and CLI integration test separately with Git on `PATH`.
+It starts a disposable, loopback-only CouchDB server and creates temporary
+credentials, data and a Git repository.
 
 ```sh
 nix develop .#couchdb -c cargo test --locked --test couchdb -- --ignored

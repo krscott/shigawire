@@ -95,6 +95,41 @@ with ties by ascending ID. Copy an ID into `show` for the text and sources.
 `show`, with `id`, `author`, `scope`, `markdown` and `capture` (including
 `captured_at_ms` in Unix milliseconds).
 
+## Forget and restore
+
+`forget` hides a visible memory. It leaves the text and all records intact
+in CouchDB and replicas. Anyone with database access can still read them.
+
+```sh
+forget_id=$(./result/bin/shigawire forget "$id")
+./result/bin/shigawire forgotten
+./result/bin/shigawire forgotten --project example.org/team/maps --json
+./result/bin/shigawire restore --forget "$forget_id"
+```
+
+These commands use the same project selection as `show`. Selection limits
+which memories you can target or inspect. The effects cross project boundaries.
+Forgetting covers the target, its earlier versions and all corrections derived
+from any of them, including concurrent corrections. Forgetting one input of
+a consolidation hides the combined memory but leaves independent inputs
+outside that Forget. Forgetting the combined memory covers all its inputs.
+Hidden corrections still supersede their inputs.
+
+`forgotten` lists hidden memories, including superseded ones, with active
+Forget IDs beside their direct targets. Its JSON adds `forget_ids` to each
+full memory. An empty array means the memory is hidden indirectly. Use
+`forgotten --all-projects` to look for targets in other projects. If a
+target hasn't replicated yet, its Forget ID stays unavailable until it arrives.
+
+Repeat `--forget ID` to undo several Forgets together. Each must be active
+and its direct target must be in the selection. Restore cancels only those
+IDs. Other Forgets, even ones that arrive later from offline writers, can
+keep a memory hidden. Restoring never undoes corrections.
+
+Both writes accept the activity, authorization and source options of
+`remember` and follow its output and retry rules. The returned ID identifies
+the new Forget or Restore operation.
+
 ## Correct
 
 Write a complete replacement using the same Markdown, metadata, output and
@@ -121,19 +156,24 @@ to find separate corrections, even if their scopes changed. Pass
 
 ## Local index
 
-On Unix, `shigawire::index::rebuild(&db)` scans local CouchDB into memory
-and atomically replaces `$XDG_CACHE_HOME/shigawire/index.sqlite3` (default
-`~/.cache/shigawire/index.sqlite3`). Use a trusted, user-owned cache root.
-The private directory (0700) and file (0600) contain plaintext history,
-including forgotten records. Rebuilding for another database replaces the
-cache and its source URL. Capture and CLI reads work independently of it.
+On Unix, `shigawire::index::refresh(&db)` polls local CouchDB through the
+first empty changes page. It validates the local history in memory and
+fetches only changes since the saved checkpoint. A missing, incompatible
+or damaged cache, or a different database URL, starts a full scan. After
+replacing, restoring or purging the database at the same URL, **call
+`shigawire::index::rebuild(&db)`** to force a full scan.
 
-Rebuild after losing the cache or replacing the source database. A failed
-scan leaves the previous file stale. If the file cannot be identified as a
-Shigawire index or SQLite sidecars are present, inspect and move them aside
-privately before retrying. An interrupted rebuild can leave a private
-`index.sqlite3.tmp-*` file containing history. Once no rebuild is running,
-you can discard leftover staging files.
+Changes cause visibility to be recomputed across all projects. History,
+visibility and the checkpoint are published together by replacing
+`$XDG_CACHE_HOME/shigawire/index.sqlite3` (default
+`~/.cache/shigawire/index.sqlite3`). If an update fails, treat the previous
+index as stale and retry. Capture and CLI reads are independent of the index.
+
+Use a trusted, user-owned cache root. The private directory (0700) and file
+(0600) contain the database URL and plaintext history, including forgotten
+records. If the index is unrecognizable or SQLite sidecars are present,
+inspect and move them aside privately before retrying. Once no update is
+running, you can discard leftover private `index.sqlite3.tmp-*` files.
 
 ## Development
 

@@ -78,3 +78,39 @@ fn reject_invalid_metadata_before_reading_stdin_or_history() {
         }
     }
 }
+
+#[test]
+fn forget_and_restore_require_explicit_valid_targets() {
+    let id = "00000000-0000-4000-8000-000000000001";
+    let nil = "00000000-0000-0000-0000-000000000000";
+    for args in [
+        &["forget"][..],
+        &["forget", nil],
+        &["forget", "private"],
+        &["forget", id, "--author", "user"],
+        &["restore"],
+        &["restore", "--forget", nil],
+        &["restore", "--forget", id, "--forget", "private"],
+        &[
+            "restore",
+            "--forget",
+            id,
+            "--project",
+            "maps",
+            "--all-projects",
+        ],
+        &["restore", "--forget", id, "--activity-id", nil],
+        &["restore", "--forget", id, "--source", " "],
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_shigawire"))
+            .env_clear()
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert!(!error.contains("SHIGAWIRE_DATABASE_URL"), "{error}");
+        assert!(!error.contains("private"));
+    }
+}

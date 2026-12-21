@@ -197,3 +197,157 @@ fn rejects_shared_or_redirected_directories_and_unrecognized_files() {
     assert!(matches!(attempt(), Err(Error::UnexpectedFile)));
     assert_eq!(fs::read_to_string(&path).unwrap(), "unknown");
 }
+
+fn checkpoint(token: &str) -> Checkpoint {
+    Checkpoint::try_from(token.to_owned()).unwrap()
+}
+
+fn rebuild_in(
+    root: &Path,
+    url: &str,
+    scan: impl FnOnce() -> Result<Vec<Record>, storage::Error>,
+) -> Result<(), Error> {
+    let mut scan = Some(scan);
+    update_in(root, url, Mode::Rebuild, |since, records| {
+        if let Some(scan) = scan.take() {
+            assert!(*since == Checkpoint::default());
+            records.extend(scan()?);
+        }
+        Ok(checkpoint("rebuilt"))
+    })
+}
+
+fn refresh_in(root: &Path, since: &str, delta: Vec<Record>, end: &str) -> Result<(), Error> {
+    let mut delta = Some(delta);
+    update_in(root, URL, Mode::Refresh, |position, records| {
+        if let Some(page) = delta.take() {
+            assert!(*position == checkpoint(since));
+            if !page.is_empty() {
+                records.extend(page);
+                return Ok(checkpoint("intermediate"));
+            }
+        } else {
+            assert!(*position == checkpoint("intermediate"));
+        }
+        Ok(checkpoint(end))
+    })
+}
+
+fn rows(root: &Path) -> Vec<(String, bool)> {
+    open(root)
+        .prepare("SELECT record, visible FROM records ORDER BY id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+#[test]
+fn incremental_visibility_matches_rebuild_after_replay_forget_and_restore() {
+    let dir = private_root();
+    let root = dir.path();
+    let clean = private_root();
+    let [restore, forget, correction, independent, target] = fixture();
+    let mut history = vec![independent, target.clone()];
+    rebuild_in(root, URL, || Ok(history.clone())).unwrap();
+    for (since, page, next) in [
+        ("rebuilt", vec![target, forget], "forgotten"),
+        ("forgotten", vec![correction.clone(), correction], "hidden"),
+        ("hidden", vec![restore], "restored"),
+    ] {
+        history.extend_from_slice(&page);
+        refresh_in(root, since, page, next).unwrap();
+        rebuild_in(clean.path(), URL, || Ok(history.clone())).unwrap();
+        assert_eq!(rows(root), rows(clean.path()));
+    }
+}
+
+#[test]
+fn empty_poll_saves_opaque_checkpoint_and_unchanged_poll_skips_publication() {
+    let dir = private_root();
+    let root = dir.path();
+    let token = "opaque+/=&?";
+    refresh_in(root, "0", fixture().into(), "page").unwrap();
+    refresh_in(root, "page", vec![], token).unwrap();
+    let path = root.join("shigawire/index.sqlite3");
+    let before = File::open(&path).unwrap();
+    refresh_in(root, token, vec![], token).unwrap();
+    assert_eq!(
+        before.metadata().unwrap().ino(),
+        path.metadata().unwrap().ino()
+    );
+    let result = update_in(root, URL, Mode::Refresh, |since, _| {
+        assert!(*since == checkpoint(token));
+        fs::remove_file(&path).unwrap();
+        Ok(since.clone())
+    });
+    assert!(matches!(result, Err(Error::IndexChanged)));
+}
+
+#[test]
+fn interruption_and_conflicting_replay_preserve_the_last_complete_scan() {
+    let dir = private_root();
+    let root = dir.path();
+    let [restore, forget, _, _, target] = fixture();
+    rebuild_in(root, URL, || Ok(vec![target.clone()])).unwrap();
+    let path = root.join("shigawire/index.sqlite3");
+    let before = fs::read(&path).unwrap();
+    for error in [storage::Error::Transport, storage::Error::InvalidDocument] {
+        let mut failure = Some(error);
+        let result = update_in(root, URL, Mode::Refresh, |since, records| {
+            if *since == checkpoint("rebuilt") {
+                records.push(forget.clone());
+                return Ok(checkpoint("partial"));
+            }
+            assert!(*since == checkpoint("partial"));
+            records.push(restore.clone());
+            Err(failure.take().unwrap())
+        });
+        assert!(matches!(result, Err(Error::Source(_))));
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+    let mut entry = target.entry().clone();
+    entry.capture.captured_at_ms += 1;
+    let conflict = Record::try_from(crate::Versioned::V1(entry)).unwrap();
+    assert!(matches!(
+        refresh_in(root, "rebuilt", vec![conflict], "invalid"),
+        Err(Error::Source(storage::Error::Conflict))
+    ));
+    assert_eq!(fs::read(path).unwrap(), before);
+    refresh_in(root, "rebuilt", vec![forget], "complete").unwrap();
+    assert!(rows(root).iter().all(|(_, visible)| !visible));
+}
+
+#[test]
+fn wrong_source_version_and_damaged_caches_restart_from_zero() {
+    let dir = private_root();
+    let root = dir.path();
+    let path = root.join("shigawire/index.sqlite3");
+    rebuild_in(root, "http://127.0.0.1:5984/other", || Ok(vec![])).unwrap();
+    refresh_in(root, "0", fixture().into(), "valid").unwrap();
+    for damage in [
+        "PRAGMA user_version = 1",
+        "UPDATE source SET checkpoint = '\"now\"'",
+        "UPDATE source SET checkpoint = '\"different\"'",
+        "DELETE FROM records WHERE rowid = 2",
+        "UPDATE records SET visible = 1 - visible",
+        "PRAGMA journal_mode = WAL",
+    ] {
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(damage)
+            .unwrap();
+        refresh_in(root, "0", fixture().into(), "valid").unwrap();
+        refresh_in(root, "valid", vec![], "valid").unwrap();
+        assert_eq!(rows(root).len(), 5);
+    }
+    File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_len(100)
+        .unwrap();
+    refresh_in(root, "0", vec![], "empty").unwrap();
+    assert!(rows(root).is_empty());
+}

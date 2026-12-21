@@ -762,6 +762,8 @@ fn forget(db: &Database, url: &str, file: &Path) {
     let saved = json(&[
         "forget",
         &target,
+        "--machine",
+        "example",
         "--authorization",
         "approved",
         "--activity-id",
@@ -780,7 +782,7 @@ fn forget(db: &Database, url: &str, file: &Path) {
     );
     assert_eq!(first.entry().capture.authorization, Authorization::Approved);
     assert_eq!(
-        first.entry().capture.sources[0].reference.as_deref(),
+        first.entry().capture.sources[1].reference.as_deref(),
         Some("guide")
     );
     assert_eq!(read(&target), original);

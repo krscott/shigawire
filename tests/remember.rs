@@ -100,6 +100,7 @@ fn forget_and_restore_require_explicit_valid_targets() {
             "--all-projects",
         ],
         &["restore", "--forget", id, "--activity-id", nil],
+        &["restore", "--forget", id, "--source", " "],
     ] {
         let result = Command::new(env!("CARGO_BIN_EXE_shigawire"))
             .env_clear()

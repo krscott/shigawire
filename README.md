@@ -91,7 +91,8 @@ Hidden corrections still supersede their inputs.
 `forgotten` lists hidden memories, including superseded ones, with active
 Forget IDs beside their direct targets. Its JSON adds `forget_ids` to each
 full memory. An empty array means the memory is hidden indirectly. Use
-`forgotten --all-projects` to look for targets in other projects.
+`forgotten --all-projects` to look for targets in other projects. If a
+target hasn't replicated yet, its Forget ID stays unavailable until it arrives.
 
 Repeat `--forget ID` to undo several Forgets together. Each must be active
 and its direct target must be in the selection. Restore cancels only those

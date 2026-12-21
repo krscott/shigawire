@@ -395,16 +395,17 @@ fn run() -> Result<(), Failure> {
                 .map(|id| record_id(id).ok_or("expected a non-nil Forget UUID"))
                 .collect::<Result<BTreeSet<_>, _>>()?;
             let json = capture.json;
-            let capture = capture.parse()?.capture()?;
+            let record = Record::new(
+                capture.parse()?.capture()?,
+                Operation::Restore {
+                    forgets: forgets.clone(),
+                },
+            )?;
             let db = database().map_err(Failure::Rejected)?;
             projects
                 .check_forgets(&db, &forgets)
                 .map_err(Failure::Rejected)?;
-            return save(
-                db,
-                Record::new(capture, Operation::Restore { forgets })?,
-                json,
-            );
+            return save(db, record, json);
         }
         Ok(Some(Command::Forgotten(options))) => {
             return options.forgotten().map_err(Failure::Rejected);

@@ -1,3 +1,5 @@
+use std::hash::{Hash, Hasher};
+
 use rusqlite::{Connection, params};
 
 use super::{Error, Mode, update};
@@ -23,15 +25,13 @@ pub fn keyword(
 // Treat each whitespace-delimited term as a literal FTS phrase. Punctuation
 // within identifiers separates adjacent tokens, never operators or columns.
 fn expression(query: &str) -> Result<String, Error> {
-    if query.len() > 4096 || query.contains('\0') {
+    // A single punctuation-heavy phrase can expand into many FTS tokens.
+    // With unicode61 each pair of tokens needs at least one separator.
+    if query.trim().is_empty() || query.chars().count() > 128 || query.contains('\0') {
         return Err(Error::InvalidQuery);
     }
-    let terms: Vec<_> = query.split_whitespace().collect();
-    if !(1..=64).contains(&terms.len()) {
-        return Err(Error::InvalidQuery);
-    }
-    Ok(terms
-        .into_iter()
+    Ok(query
+        .split_whitespace()
         .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
         .collect::<Vec<_>>()
         .join(" OR "))
@@ -67,6 +67,26 @@ fn search(
         );
     }
     Ok(results)
+}
+
+// SQLite integrity_check can miss damaged FTS lookup keys. Cover all four
+// shadow tables of the bundled contentless FTS5 index in primary key order.
+pub(super) fn hash_index(conn: &Connection, checksum: &mut impl Hasher) -> rusqlite::Result<()> {
+    for sql in [
+        "SELECT id, block, 0 FROM keywords_data ORDER BY id",
+        "SELECT segid, term, pgno FROM keywords_idx ORDER BY segid, term",
+        "SELECT id, sz, 0 FROM keywords_docsize ORDER BY id",
+        "SELECT 0, CAST(k AS BLOB), v FROM keywords_config ORDER BY k",
+    ] {
+        sql.hash(checksum);
+        let mut stmt = conn.prepare(sql)?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let data: (i64, Vec<u8>, i64) = (row.get(0)?, row.get(1)?, row.get(2)?);
+            data.hash(checksum);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -168,8 +168,8 @@ as `list`. By default this includes global memories and the current Git project.
 ```
 
 Keyword search is the default. It uses local SQLite FTS5 without loading a
-model or fetching sources. Quote the query as one argument (up to 4096 bytes
-and 64 whitespace-separated terms). Any term can match. Punctuation usually
+model or fetching sources. Quote the query as one argument (up to 128 characters).
+Any whitespace-separated term can match. Punctuation usually
 separates adjacent tokens within a term, so `LUX-471` also finds `lux 471`.
 FTS operators are ordinary text. Arguments may appear in process listings
 and shell history.

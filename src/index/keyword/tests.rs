@@ -93,7 +93,8 @@ fn literal_queries_scope_and_rank_on_fresh_and_reused_index() {
 
 #[test]
 fn reject_blank_nul_and_oversized_queries() {
-    for query in ["  ", "a\0b", &"a ".repeat(65), &"a".repeat(4097)] {
+    assert!(expression(&"Ω".repeat(128)).is_ok());
+    for query in ["  ", "a\0b", &"x-".repeat(65), &"Ω".repeat(129)] {
         assert!(matches!(expression(query), Err(Error::InvalidQuery)));
     }
 }

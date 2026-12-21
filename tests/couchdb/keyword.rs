@@ -65,18 +65,14 @@ pub(super) fn exercise(url: &str, file: &Path, put: impl Fn(&str, Value) -> Valu
         ])
     );
     assert!(
-        Command::new("git")
-            .current_dir(dir.path())
-            .env_clear()
+        isolated_command(dir.path(), "git")
             .args(["init", "-q"])
             .status()
             .unwrap()
             .success()
     );
     assert!(
-        Command::new("git")
-            .current_dir(dir.path())
-            .env_clear()
+        isolated_command(dir.path(), "git")
             .args([
                 "remote",
                 "add",

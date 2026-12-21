@@ -1,4 +1,4 @@
-use std::io;
+use std::io::{self, Write};
 
 use shigawire::index;
 
@@ -6,7 +6,7 @@ use super::{Memory, Options, json_list};
 
 #[derive(clap::Args)]
 pub struct Keyword {
-    /// Quote as one argument. Put -- before a query starting with a hyphen.
+    /// Quote up to 128 characters as one argument. Put -- before a query starting with a hyphen.
     query: String,
     /// Use only keyword search (currently the default).
     #[arg(long)]
@@ -28,7 +28,12 @@ impl Keyword {
         if self.options.json {
             json_list(&mut out, &memories)
         } else {
-            memories.iter().try_for_each(|m| m.show(&mut out))
+            memories.iter().enumerate().try_for_each(|(i, memory)| {
+                if i > 0 {
+                    writeln!(out)?;
+                }
+                memory.show(&mut out)
+            })
         }
         .map_err(|e| format!("cannot write output: {e}"))
     }

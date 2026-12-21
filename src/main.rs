@@ -392,7 +392,7 @@ fn run() -> Result<(), Failure> {
             let hint = match error.kind() {
                 ErrorKind::InvalidSubcommand => "See 'shigawire --help' for commands.",
                 ErrorKind::UnknownArgument => {
-                    "Check options with --help. For remember or correct, quote Markdown as one argument and put -- before text starting with a hyphen, or pipe it to stdin."
+                    "Check options with --help. Quote the query or Markdown as one argument and put -- before text starting with a hyphen. For remember or correct, you can also pipe Markdown to stdin."
                 }
                 _ => "Check arguments with 'shigawire <command> --help'.",
             };

@@ -352,9 +352,10 @@ fn wrong_source_version_and_damaged_caches_restart_from_zero() {
     refresh_in(root, "0", fixture().into(), "valid").unwrap();
     for damage in [
         "PRAGMA user_version = 2",
-        "DELETE FROM keywords",
+        "UPDATE keywords_idx SET term = x'3078'",
+        "UPDATE keywords_docsize SET sz = x'01'",
+        "UPDATE records SET rowid = 100 WHERE rowid = 5",
         "INSERT INTO keywords(rowid, markdown) VALUES (100, 'extra')",
-        "UPDATE keywords SET markdown = 'different'",
         "DELETE FROM keywords_data",
         "DROP TABLE keywords",
         "UPDATE source SET checkpoint = '\"now\"'",

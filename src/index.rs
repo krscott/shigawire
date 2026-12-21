@@ -27,7 +27,7 @@ pub use keyword::keyword;
 pub enum Error {
     #[error("cannot update index from CouchDB: {0}")]
     Source(#[from] storage::Error),
-    #[error("expected 1–64 search terms up to 4096 bytes total, without NUL characters")]
+    #[error("expected a nonblank search query up to 128 characters without NUL characters")]
     InvalidQuery,
     #[error("expected a recall limit from 1 to 100")]
     InvalidLimit,
@@ -182,7 +182,7 @@ fn update_in<T>(
              record TEXT NOT NULL,
              visible INTEGER NOT NULL CHECK(visible IN (0,1))
          ) STRICT;
-         CREATE VIRTUAL TABLE keywords USING fts5(markdown);",
+         CREATE VIRTUAL TABLE keywords USING fts5(markdown, content='');",
     )?;
     let checkpoint = serde_json::to_string(&since).expect("checkpoints serialize as JSON");
     let mut checksum = DefaultHasher::new();
@@ -197,20 +197,24 @@ fn update_in<T>(
             let json = serde_json::to_string(record).expect("records serialize as JSON");
             let row = (id.0.to_string(), json, visible.contains(&id));
             if insert.execute(params![row.0, row.1, row.2])? == 1 {
-                row.hash(&mut checksum);
+                let rowid = tx.last_insert_rowid();
+                (rowid, &row).hash(&mut checksum);
                 if row.2
                     && let Operation::Remember { markdown, .. } = &record.entry().operation
                 {
-                    index.execute(params![tx.last_insert_rowid(), markdown])?;
+                    index.execute(params![rowid, markdown])?;
                 }
             }
         }
     }
-    tx.execute(
+    // FTS5 flushes pending postings at commit. The staging file stays private
+    // until the checksum and checkpoint have also been written.
+    tx.commit()?;
+    keyword::hash_index(&conn, &mut checksum)?;
+    conn.execute(
         "INSERT INTO source VALUES (?, ?, ?)",
         params![url, checkpoint, checksum.finish() as i64],
     )?;
-    tx.commit()?;
     let result = read(&conn)?;
     conn.close().map_err(|(_, error)| error)?;
     check_destination(&path)?;
@@ -245,34 +249,20 @@ fn load(path: &Path, url: &str) -> rusqlite::Result<Option<(Connection, Checkpoi
     let mut checksum = DefaultHasher::new();
     (url, token).hash(&mut checksum);
     let mut records = Vec::new();
-    // integrity_check verifies FTS postings against their stored text. Check
-    // that text and its row mapping against the validated records as well.
-    let mut remaining: i64 =
-        conn.query_one("SELECT count(*) FROM keywords", [], |row| row.get(0))?;
-    let mut stmt = conn.prepare(
-        "SELECT id, record, visible, markdown FROM records
-        LEFT JOIN keywords ON keywords.rowid = records.rowid ORDER BY records.rowid",
-    )?;
+    let mut stmt = conn.prepare("SELECT rowid, id, record, visible FROM records ORDER BY rowid")?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
-        let data: (String, String, bool) = (row.get(0)?, row.get(1)?, row.get(2)?);
-        data.hash(&mut checksum);
-        let Ok(record) = serde_json::from_str::<Record>(&data.1) else {
+        let data: (String, String, bool) = (row.get(1)?, row.get(2)?, row.get(3)?);
+        (row.get::<_, i64>(0)?, &data).hash(&mut checksum);
+        let Ok(record) = serde_json::from_str(&data.1) else {
             return Ok(None);
         };
-        let text = match &record.entry().operation {
-            Operation::Remember { markdown, .. } if data.2 => Some(markdown.as_str()),
-            _ => None,
-        };
-        if row.get::<_, Option<String>>(3)?.as_deref() != text {
-            return Ok(None);
-        }
-        remaining -= i64::from(text.is_some());
         records.push(record);
     }
     drop(rows);
     drop(stmt);
-    Ok((remaining == 0 && checksum.finish() as i64 == expected).then_some((conn, since, records)))
+    keyword::hash_index(&conn, &mut checksum)?;
+    Ok((checksum.finish() as i64 == expected).then_some((conn, since, records)))
 }
 
 fn check_directory(file: &File, path: &Path) -> Result<(), Error> {

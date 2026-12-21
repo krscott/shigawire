@@ -97,8 +97,11 @@ fn search_in(
     let lock = File::open(&dir)?;
     lock.lock()?;
     super::check_directory(&lock, &dir)?;
-    let conn = open(&dir)?;
-    let mut lookup = conn.prepare("SELECT value, checksum FROM vectors WHERE key = ?")?;
+    let conn = open(&dir, &lock)?;
+    let mut lookup = conn.prepare(
+        "SELECT value, checksum FROM vectors WHERE key = ?
+         AND typeof(value) = 'blob' AND typeof(checksum) = 'blob'",
+    )?;
     let mut save = conn.prepare("INSERT OR REPLACE INTO vectors VALUES (?, ?, ?)")?;
     // Each row stands alone. Bound lost inference work on interruption.
     let mut tx = conn.unchecked_transaction()?;
@@ -156,13 +159,13 @@ fn search_in(
     Ok(ranking)
 }
 
-fn open(dir: &Path) -> Result<Connection, Error> {
+fn open(dir: &Path, lock: &File) -> Result<Connection, Error> {
     let path = dir.join("cache.sqlite3");
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     // Only this in-place database can recover its own rollback journal.
-    // Never pair a newly created cache with an orphaned sidecar.
+    // An empty TRUNCATE journal can outlive an evicted database.
     let existing = super::check_file(&path, APPLICATION_ID)?.is_some();
-    super::check_sidecars(&path, existing)?;
+    super::check_sidecars(&path, true)?;
     if !existing {
         if path.try_exists()? {
             return Err(super::Error::UnexpectedFile.into());
@@ -181,6 +184,7 @@ fn open(dir: &Path) -> Result<Connection, Error> {
         file.persist_noclobber(&path).map_err(|e| e.error)?;
     }
     let conn = Connection::open_with_flags(path, flags)?;
+    super::check_directory(lock, dir)?;
     // Keep the journal open across batches and truncate it on commit.
     // Reopening or deleting it by name after eviction could damage a new cache.
     conn.execute_batch(

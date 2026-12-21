@@ -109,6 +109,17 @@ fn repair_damaged_values_and_reject_non_unit_vectors() {
         .unwrap();
     drop(conn);
     assert_eq!(run(root, b"a", &eligible, 1).1, ["query", "best"]);
+    // Even a strict table can have a damaged SQLite type tag.
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE damaged AS SELECT key, value, 'bad' AS checksum FROM vectors;
+        DROP TABLE vectors; ALTER TABLE damaged RENAME TO vectors;
+        CREATE UNIQUE INDEX keys ON vectors(key);",
+    )
+    .unwrap();
+    drop(conn);
+    assert_eq!(run(root, b"a", &eligible, 1).1, ["query", "best"]);
+    assert_eq!(run(root, b"a", &eligible, 1).1, ["query"]);
     for x in [f32::NAN, f32::INFINITY, 0., 2.] {
         let mut bytes = [0; size_of::<Embedding>()];
         bytes[..4].copy_from_slice(&x.to_le_bytes());
@@ -146,6 +157,8 @@ fn refuse_unsafe_or_unrecognized_files_without_modifying_them() {
     let attempt = || search_in(root, b"a", encode, "query", &[(id(1), "far")].into(), 1);
     let journal = dir.join("cache.sqlite3-journal");
     assert_eq!(journal.metadata().unwrap().len(), 0);
+    fs::remove_file(&path).unwrap();
+    assert!(attempt().is_ok());
     fs::remove_file(&journal).unwrap();
     symlink("missing", &journal).unwrap();
     assert!(attempt().is_err());
@@ -159,13 +172,17 @@ fn refuse_unsafe_or_unrecognized_files_without_modifying_them() {
         attempt(),
         Err(Error::Cache(crate::index::Error::UnexpectedFile))
     ));
-    fs::remove_file(journal).unwrap();
+    fs::remove_file(&journal).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(attempt().is_err());
     fs::write(&path, b"unrelated").unwrap();
     assert!(attempt().is_err());
     assert_eq!(fs::read(&path).unwrap(), b"unrelated");
     fs::remove_file(&path).unwrap();
+    fs::write(&journal, [0u8; 512]).unwrap();
+    fs::set_permissions(&journal, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(attempt().is_err());
+    fs::remove_file(&journal).unwrap();
     symlink("missing", &path).unwrap();
     assert!(attempt().is_err());
 }
@@ -227,38 +244,40 @@ fn commit_across_batch_boundaries_and_reuse_all_vectors() {
 
 #[test]
 fn finishing_an_evicted_batch_preserves_the_replacement_journal() {
-    let root = private_root();
-    let root = root.path();
-    let dir = root.join("shigawire/vectors");
-    let journal = dir.join("cache.sqlite3-journal");
-    let texts: Vec<_> = (1..=65).map(|n| n.to_string()).collect();
-    let eligible = texts
-        .iter()
-        .enumerate()
-        .map(|(i, t)| (id(i as u128 + 1), t.as_str()))
-        .collect();
-    let mut replacement = None;
-    let _ = search_in(
-        root,
-        b"a",
-        |text| {
-            if text == "2" {
-                assert!(journal.exists());
-                fs::rename(&dir, root.join("evicted")).unwrap();
-                run(root, b"a", &[(1, "near")], 1);
-                let other = Connection::open(dir.join("cache.sqlite3")).unwrap();
-                other.execute_batch("BEGIN; DELETE FROM vectors").unwrap();
-                other.cache_flush().unwrap();
-                replacement = Some((other, fs::read(&journal).unwrap()));
-            }
-            encode("best")
-        },
-        "query",
-        &eligible,
-        2,
-    );
-    let (other, before) = replacement.unwrap();
-    assert!(!before.is_empty());
-    assert_eq!(fs::read(&journal).unwrap(), before);
-    other.execute_batch("ROLLBACK").unwrap();
+    for evict_at in ["1", "2"] {
+        let root = private_root();
+        let root = root.path();
+        let dir = root.join("shigawire/vectors");
+        let journal = dir.join("cache.sqlite3-journal");
+        let texts: Vec<_> = (1..=65).map(|n| n.to_string()).collect();
+        let eligible = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (id(i as u128 + 1), t.as_str()))
+            .collect();
+        let mut replacement = None;
+        let _ = search_in(
+            root,
+            b"a",
+            |text| {
+                if text == evict_at {
+                    assert_eq!(journal.exists(), evict_at == "2");
+                    fs::rename(&dir, root.join("evicted")).unwrap();
+                    run(root, b"a", &[(1, "near")], 1);
+                    let other = Connection::open(dir.join("cache.sqlite3")).unwrap();
+                    other.execute_batch("BEGIN; DELETE FROM vectors").unwrap();
+                    other.cache_flush().unwrap();
+                    replacement = Some((other, fs::read(&journal).unwrap()));
+                }
+                encode("best")
+            },
+            "query",
+            &eligible,
+            2,
+        );
+        let (other, before) = replacement.unwrap();
+        assert!(!before.is_empty());
+        assert_eq!(fs::read(&journal).unwrap(), before);
+        other.execute_batch("ROLLBACK").unwrap();
+    }
 }

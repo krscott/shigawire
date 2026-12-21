@@ -18,6 +18,12 @@ pub enum Error {
     InvalidLimit,
     #[error(transparent)]
     Embedding(#[from] embedding::Error),
+    #[error("cannot embed memory {}: {source}", id.0)]
+    Memory {
+        id: RecordId,
+        #[source]
+        source: embedding::Error,
+    },
     #[error("cannot prepare the private shigawire/vectors cache: {0}")]
     Cache(#[from] super::Error),
     #[error("cannot access the vector cache: {0}")]
@@ -54,9 +60,8 @@ pub(crate) fn search_at(
     limit: u32,
 ) -> Result<Ranking, Error> {
     // The immutable Nix bundle path covers the graph, tokenizer and runtime.
-    // Bump the prefix for changes to encoding, pooling or vector format.
     let encoder = Sha256::new()
-        .chain_update(b"minilm-v1\0")
+        .chain_update(embedding::ENCODING)
         .chain_update(embedding::bundle()?.as_os_str().as_encoded_bytes())
         .finalize();
     search_in(
@@ -88,45 +93,59 @@ fn search_in(
     let lock = File::open(&dir)?;
     lock.lock()?;
     super::check_directory(&lock, &dir)?;
-    let mut conn = open(&dir)?;
-    let tx = conn.transaction()?;
-    {
-        let mut lookup = tx.prepare("SELECT value, checksum FROM vectors WHERE key = ?")?;
-        let mut save = tx.prepare("INSERT OR REPLACE INTO vectors VALUES (?, ?, ?)")?;
-        for (&id, &markdown) in eligible {
-            // Identical Markdown is interchangeable across IDs and databases.
-            // Neither the query nor the source text is stored in the cache.
-            let key = Sha256::new()
-                .chain_update(encoder)
-                .chain_update(markdown)
-                .finalize();
-            let cached = lookup
-                .query_row([&key[..]], |row| {
-                    Ok(decode(&key, row.get_ref(0)?.as_blob()?, row.get(1)?))
-                })
-                .optional()?
-                .flatten();
-            let vector = if let Some(vector) = cached {
-                vector
-            } else {
-                let vector = match embed(markdown) {
-                    Err(embedding::Error::Empty) => {
-                        ranking.skipped += 1;
-                        continue;
-                    }
-                    result => result?,
-                };
-                let bytes: Vec<u8> = vector.iter().flat_map(|x| x.to_le_bytes()).collect();
-                save.execute(params![&key[..], &bytes, checksum(&key, &bytes)])?;
-                vector
+    let conn = open(&dir)?;
+    let mut lookup = conn.prepare("SELECT value, checksum FROM vectors WHERE key = ?")?;
+    let mut save = conn.prepare("INSERT OR REPLACE INTO vectors VALUES (?, ?, ?)")?;
+    // Each row stands alone. Bound lost inference work on interruption.
+    let mut tx = conn.unchecked_transaction()?;
+    let mut pending = 0;
+    for (&id, &markdown) in eligible {
+        // Identical Markdown is interchangeable across IDs and databases.
+        // Neither the query nor the source text is stored in the cache.
+        let key = Sha256::new()
+            .chain_update(encoder)
+            .chain_update(markdown)
+            .finalize();
+        let cached = lookup
+            .query_row([&key[..]], |row| {
+                Ok(decode(
+                    &key,
+                    row.get_ref(0)?.as_blob()?,
+                    row.get_ref(1)?.as_blob()?,
+                ))
+            })
+            .optional()?
+            .flatten();
+        let vector = if let Some(vector) = cached {
+            vector
+        } else {
+            let vector = match embed(markdown) {
+                Err(embedding::Error::Empty) => {
+                    ranking.skipped += 1;
+                    continue;
+                }
+                Err(source) => {
+                    tx.commit()?;
+                    return Err(Error::Memory { id, source });
+                }
+                Ok(vector) => vector,
             };
-            let score = dot(&query, &vector);
-            // BTreeMap visits ties in ID order. Keep only the best k scores.
-            let pos = ranking.hits.partition_point(|&(_, other)| other >= score);
-            if pos < limit as usize {
-                ranking.hits.insert(pos, (id, score));
-                ranking.hits.truncate(limit as usize);
+            let bytes: Vec<u8> = vector.iter().flat_map(|x| x.to_le_bytes()).collect();
+            save.execute(params![&key[..], &bytes, checksum(&key, &bytes)])?;
+            pending += 1;
+            if pending == 64 {
+                tx.commit()?;
+                tx = conn.unchecked_transaction()?;
+                pending = 0;
             }
+            vector
+        };
+        let score = dot(&query, &vector);
+        // BTreeMap visits ties in ID order. Keep only the best k scores.
+        let pos = ranking.hits.partition_point(|&(_, other)| other >= score);
+        if pos < limit as usize {
+            ranking.hits.insert(pos, (id, score));
+            ranking.hits.truncate(limit as usize);
         }
     }
     tx.commit()?;
@@ -136,7 +155,11 @@ fn search_in(
 fn open(dir: &Path) -> Result<Connection, Error> {
     let path = dir.join("cache.sqlite3");
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
-    if super::check_file(&path, APPLICATION_ID)?.is_none() {
+    // Only this in-place database can recover its own rollback journal.
+    // Never pair a newly created cache with an orphaned sidecar.
+    let existing = super::check_file(&path, APPLICATION_ID)?.is_some();
+    super::check_sidecars(&path, existing)?;
+    if !existing {
         if path.try_exists()? {
             return Err(super::Error::UnexpectedFile.into());
         }
@@ -173,7 +196,7 @@ fn checksum(key: &[u8], bytes: &[u8]) -> [u8; 32] {
         .into()
 }
 
-fn decode(key: &[u8], bytes: &[u8], expected: Vec<u8>) -> Option<Embedding> {
+fn decode(key: &[u8], bytes: &[u8], expected: &[u8]) -> Option<Embedding> {
     if bytes.len() != size_of::<Embedding>() || checksum(key, bytes).as_slice() != expected {
         return None;
     }

@@ -74,7 +74,7 @@ fn rank_only_current_inputs_across_replacements_and_model_changes() {
 }
 
 #[test]
-fn skip_tokenless_memories_but_roll_back_on_inference_errors() {
+fn skip_tokenless_memories_and_keep_progress_on_inference_errors() {
     let root = private_root();
     let root = root.path();
     let (result, _) = run(root, b"a", &[(1, "empty"), (2, "far")], 2);
@@ -87,16 +87,14 @@ fn skip_tokenless_memories_but_roll_back_on_inference_errors() {
             Err(Error::InvalidLimit)
         ));
     }
-    for query in ["empty", "query"] {
-        assert!(matches!(
-            search_in(root, b"a", encode, query, &eligible, 2),
-            Err(Error::Embedding(_))
-        ));
-    }
-    assert_eq!(
-        run(root, b"a", &[(1, "near"), (2, "far")], 2).1,
-        ["query", "near"]
+    assert!(matches!(
+        search_in(root, b"a", encode, "empty", &eligible, 2),
+        Err(Error::Embedding(embedding::Error::Empty))
+    ));
+    assert!(
+        matches!(search_in(root,b"a",encode,"query",&eligible,2), Err(Error::Memory{id: failed, ..}) if failed == id(2))
     );
+    assert_eq!(run(root, b"a", &[(1, "near"), (2, "far")], 2).1, ["query"]);
 }
 
 #[test]
@@ -114,7 +112,7 @@ fn repair_damaged_values_and_reject_non_unit_vectors() {
     for x in [f32::NAN, f32::INFINITY, 0., 2.] {
         let mut bytes = [0; size_of::<Embedding>()];
         bytes[..4].copy_from_slice(&x.to_le_bytes());
-        assert!(decode(b"k", &bytes, checksum(b"k", &bytes).to_vec()).is_none());
+        assert!(decode(b"k", &bytes, &checksum(b"k", &bytes)).is_none());
     }
 }
 
@@ -149,6 +147,11 @@ fn refuse_unsafe_or_unrecognized_files_without_modifying_them() {
     let journal = dir.join("cache.sqlite3-journal");
     symlink("missing", &journal).unwrap();
     assert!(attempt().is_err());
+    fs::remove_file(&journal).unwrap();
+    fs::write(&journal, b"unrelated").unwrap();
+    fs::set_permissions(&journal, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(attempt().is_err());
+    assert_eq!(fs::read(&journal).unwrap(), b"unrelated");
     fs::remove_file(journal).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(attempt().is_err());
@@ -158,4 +161,58 @@ fn refuse_unsafe_or_unrecognized_files_without_modifying_them() {
     fs::remove_file(&path).unwrap();
     symlink("missing", &path).unwrap();
     assert!(attempt().is_err());
+}
+
+#[test]
+fn recover_interrupted_batch_with_a_private_rollback_journal() {
+    let root = private_root();
+    let root = root.path();
+    let eligible = [(1, "best")];
+    run(root, b"a", &eligible, 1);
+    let dir = root.join("shigawire/vectors");
+    let path = dir.join("cache.sqlite3");
+    let journal = dir.join("cache.sqlite3-journal");
+    // Recreate the on-disk state of an interrupted update, including
+    // uncommitted pages that SQLite has already spilled to disk.
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch("BEGIN; DELETE FROM vectors").unwrap();
+    conn.cache_flush().unwrap();
+    let db = fs::read(&path).unwrap();
+    let rollback = fs::read(&journal).unwrap();
+    conn.execute_batch("ROLLBACK").unwrap();
+    drop(conn);
+    fs::write(&path, db).unwrap();
+    fs::write(&journal, rollback).unwrap();
+    fs::set_permissions(&journal, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(run(root, b"a", &eligible, 1).1, ["query"]);
+    assert!(!journal.exists());
+}
+
+#[test]
+fn commit_across_batch_boundaries_and_reuse_all_vectors() {
+    let root = private_root();
+    let texts: Vec<_> = (1..=130).map(|n| n.to_string()).collect();
+    let eligible = texts
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (id(i as u128 + 1), t.as_str()))
+        .collect();
+    for expected in [131, 1] {
+        let mut calls = 0;
+        let ranking = search_in(
+            root.path(),
+            b"a",
+            |_| {
+                calls += 1;
+                encode("best")
+            },
+            "query",
+            &eligible,
+            100,
+        )
+        .unwrap();
+        assert_eq!(calls, expected);
+        assert_eq!(ranking.hits.len(), 100);
+        assert_eq!(ranking.hits[99], (id(100), 1.));
+    }
 }

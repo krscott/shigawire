@@ -271,19 +271,42 @@ struct Identity {
 }
 
 fn check_destination(path: &Path) -> Result<Option<Identity>, Error> {
+    check_sidecars(path, false)?;
     check_file(path, APPLICATION_ID)
 }
 
-fn check_file(path: &Path, application_id: i32) -> Result<Option<Identity>, Error> {
+fn check_sidecars(path: &Path, recover_journal: bool) -> Result<(), Error> {
     for suffix in ["-journal", "-wal", "-shm"] {
         let mut sidecar = path.as_os_str().to_owned();
         sidecar.push(suffix);
-        match fs::symlink_metadata(sidecar) {
+        match fs::symlink_metadata(&sidecar) {
             Err(e) if e.kind() == ErrorKind::NotFound => (),
             Err(e) => return Err(e.into()),
+            Ok(meta)
+                if recover_journal
+                    && suffix == "-journal"
+                    && meta.is_file()
+                    && meta.nlink() == 1
+                    && meta.uid() == rustix::process::geteuid().as_raw()
+                    && meta.mode() & 0o777 == 0o600 =>
+            {
+                // SQLite leaves the first eight bytes zero until it syncs the
+                // rollback journal. Don't let recovery unlink unrelated files.
+                if meta.len() > 0 {
+                    let mut header = [0; 8];
+                    File::open(sidecar)?.read_exact(&mut header)?;
+                    if !matches!(u64::from_be_bytes(header), 0 | 0xd9d505f920a163d7) {
+                        return Err(Error::UnexpectedFile);
+                    }
+                }
+            }
             Ok(_) => return Err(Error::UnexpectedFile),
         }
     }
+    Ok(())
+}
+
+fn check_file(path: &Path, application_id: i32) -> Result<Option<Identity>, Error> {
     match path.symlink_metadata() {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),

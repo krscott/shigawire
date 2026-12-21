@@ -186,8 +186,8 @@ those inputs and reports how many produced no tokens. Errors return no ranking.
 The separate private `shigawire/vectors/cache.sqlite3` under the cache root
 retains embeddings and hashes, including for forgotten memories. Identical
 Markdown shares a vector within one encoder version. Damaged vectors are
-recomputed on demand. If the database is unreadable or a journal remains
-after interruption, stop vector searches and move the `vectors` directory
+recomputed on demand. If the database is unreadable or recovery fails,
+stop vector searches and move the `vectors` directory
 aside privately. The next search recreates it.
 
 ## Development

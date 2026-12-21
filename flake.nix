@@ -29,7 +29,7 @@
         packages = {
           "shigawire" = package;
           default = package;
-          embedding-model = pkgs.callPackage ./embedding-model.nix { };
+          embedding-model = package.SHIGAWIRE_MINILM;
         }
         // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
           verus = pkgs.callPackage ./verification/verus.nix { };
@@ -46,6 +46,7 @@
         };
 
         devShells.default = pkgs.mkShell {
+          inherit (package) SHIGAWIRE_MINILM;
           packages = with pkgs; [
             cargo
             rustc

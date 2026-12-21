@@ -68,6 +68,41 @@ with ties by ascending ID. Copy an ID into `show` for the text and sources.
 `show`, with `id`, `author`, `scope`, `markdown` and `capture` (including
 `captured_at_ms` in Unix milliseconds).
 
+## Forget and restore
+
+`forget` hides a visible memory. It leaves the text and all records intact
+in CouchDB and replicas. Anyone with database access can still read them.
+
+```sh
+forget_id=$(./result/bin/shigawire forget "$id")
+./result/bin/shigawire forgotten
+./result/bin/shigawire forgotten --project example.org/team/maps --json
+./result/bin/shigawire restore --forget "$forget_id"
+```
+
+These commands use the same project selection as `show`. Selection limits
+which memories you can target or inspect. The effects cross project boundaries.
+Forgetting covers the target, its earlier versions and all corrections derived
+from any of them, including concurrent corrections. Forgetting one input of
+a consolidation hides the combined memory but leaves independent inputs
+outside that Forget. Forgetting the combined memory covers all its inputs.
+Hidden corrections still supersede their inputs.
+
+`forgotten` lists hidden memories, including superseded ones, with active
+Forget IDs beside their direct targets. Its JSON adds `forget_ids` to each
+full memory. An empty array means the memory is hidden indirectly. Use
+`forgotten --all-projects` to look for targets in other projects. If a
+target hasn't replicated yet, its Forget ID stays unavailable until it arrives.
+
+Repeat `--forget ID` to undo several Forgets together. Each must be active
+and its direct target must be in the selection. Restore cancels only those
+IDs. Other Forgets, even ones that arrive later from offline writers, can
+keep a memory hidden. Restoring never undoes corrections.
+
+Both writes accept the activity, authorization and source options of
+`remember` and follow its output and retry rules. The returned ID identifies
+the new Forget or Restore operation.
+
 ## Correct
 
 Write a complete replacement using the same Markdown, metadata, output and

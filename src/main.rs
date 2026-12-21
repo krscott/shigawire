@@ -48,6 +48,27 @@ enum Command {
         #[command(flatten, next_help_heading = "Find memories to replace")]
         projects: recall::Projects,
     },
+    /// Hide a visible memory and related corrections without deleting records.
+    Forget {
+        /// Memory UUID returned by remember or correct.
+        id: String,
+        #[command(flatten)]
+        capture: Box<CaptureArgs>,
+        #[command(flatten, next_help_heading = "Find the memory")]
+        projects: recall::Projects,
+    },
+    /// List hidden memories and active Forget IDs on their direct targets.
+    Forgotten(recall::Options),
+    /// Undo only the named Forget operations. Other Forgets still apply.
+    Restore {
+        /// Active Forget UUID from forget or forgotten (repeatable).
+        #[arg(long, required = true, value_name = "ID")]
+        forget: Vec<String>,
+        #[command(flatten)]
+        capture: Box<CaptureArgs>,
+        #[command(flatten, next_help_heading = "Find Forget targets")]
+        projects: recall::Projects,
+    },
     /// Show one visible memory with its sources.
     Show {
         /// Memory UUID returned by remember or correct.
@@ -60,18 +81,24 @@ enum Command {
 }
 
 #[derive(clap::Args)]
-#[command(
-    after_help = "Set SHIGAWIRE_DATABASE_URL, SHIGAWIRE_USERNAME and SHIGAWIRE_PASSWORD_FILE for local CouchDB."
-)]
 struct Input {
     /// UTF-8 text up to 1 MiB. Omit to read private or multiline text from stdin.
     markdown: Option<String>,
-    /// Print a JSON object with id and activity_id.
-    #[arg(long)]
-    json: bool,
     /// Who wrote the memory: user, agent or agent-inference.
     #[arg(long, default_value = "user")]
     author: String,
+    #[command(flatten)]
+    capture: CaptureArgs,
+}
+
+#[derive(clap::Args)]
+#[command(
+    after_help = "Set SHIGAWIRE_DATABASE_URL, SHIGAWIRE_USERNAME and SHIGAWIRE_PASSWORD_FILE for local CouchDB."
+)]
+struct CaptureArgs {
+    /// Print a JSON object with id and activity_id.
+    #[arg(long)]
+    json: bool,
     /// How capture was authorized: requested, approved or autonomous.
     #[arg(long, default_value = "requested")]
     authorization: String,
@@ -133,11 +160,11 @@ fn markdown(input: Option<String>) -> Result<String, &'static str> {
 }
 
 fn memory_id(id: &str) -> Result<RecordId, &'static str> {
-    id.parse()
-        .ok()
-        .and_then(NonNilUuid::new)
-        .map(RecordId)
-        .ok_or("expected a non-nil memory UUID")
+    record_id(id).ok_or("expected a non-nil memory UUID")
+}
+
+fn record_id(id: &str) -> Option<RecordId> {
+    NonNilUuid::new(id.parse().ok()?).map(RecordId)
 }
 
 struct Draft {
@@ -154,6 +181,27 @@ impl Input {
             "agent-inference" => Author::AgentInference,
             _ => return Err("--author must be user, agent or agent-inference"),
         };
+        let metadata = self.capture.parse()?;
+        let markdown = markdown(self.markdown)?;
+        if markdown.trim().is_empty() {
+            return Err("memory Markdown cannot be blank");
+        }
+        Ok(Draft {
+            author,
+            markdown,
+            capture: metadata.capture()?,
+        })
+    }
+}
+
+struct Metadata {
+    activity_id: ActivityId,
+    authorization: Authorization,
+    sources: Vec<Source>,
+}
+
+impl CaptureArgs {
+    fn parse(self) -> Result<Metadata, &'static str> {
         let authorization = match self.authorization.as_str() {
             "requested" => Authorization::Requested,
             "approved" => Authorization::Approved,
@@ -186,25 +234,27 @@ impl Input {
             reference: Some(reference),
             ..Source::default()
         }));
-        let markdown = markdown(self.markdown)?;
-        if markdown.trim().is_empty() {
-            return Err("memory Markdown cannot be blank");
-        }
+        Ok(Metadata {
+            activity_id: ActivityId(activity_id),
+            authorization,
+            sources,
+        })
+    }
+}
+
+impl Metadata {
+    fn capture(self) -> Result<Capture, &'static str> {
         let captured_at_ms = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_err(|_| "system clock precedes the Unix epoch")?
             .as_millis()
             .try_into()
             .map_err(|_| "system clock out of range")?;
-        Ok(Draft {
-            author,
-            markdown,
-            capture: Capture {
-                activity_id: ActivityId(activity_id),
-                captured_at_ms,
-                authorization,
-                sources,
-            },
+        Ok(Capture {
+            activity_id: self.activity_id,
+            captured_at_ms,
+            authorization: self.authorization,
+            sources: self.sources,
         })
     }
 }
@@ -290,7 +340,7 @@ fn run() -> Result<(), Failure> {
             } else {
                 Scope::Projects(project.into_iter().collect())
             };
-            let json = input.json;
+            let json = input.capture.json;
             let record = input.read()?.record(scope, BTreeSet::new())?;
             return save(database().map_err(Failure::Rejected)?, record, json);
         }
@@ -312,7 +362,7 @@ fn run() -> Result<(), Failure> {
             } else {
                 None
             };
-            let json = input.json;
+            let json = input.capture.json;
             // Finish reading stdin before checking whether the parents are still visible.
             let draft = input.read()?;
             let db = database().map_err(Failure::Rejected)?;
@@ -320,6 +370,45 @@ fn run() -> Result<(), Failure> {
                 .correction_scope(&db, &parents, scope)
                 .map_err(Failure::Rejected)?;
             return save(db, draft.record(scope, parents)?, json);
+        }
+        Ok(Some(Command::Forget {
+            id,
+            capture,
+            projects,
+        })) => {
+            let memory = memory_id(&id)?;
+            let json = capture.json;
+            let record = Record::new(capture.parse()?.capture()?, Operation::Forget { memory })?;
+            let db = database().map_err(Failure::Rejected)?;
+            projects
+                .check_visible(&db, memory)
+                .map_err(Failure::Rejected)?;
+            return save(db, record, json);
+        }
+        Ok(Some(Command::Restore {
+            forget,
+            capture,
+            projects,
+        })) => {
+            let forgets = forget
+                .iter()
+                .map(|id| record_id(id).ok_or("expected a non-nil Forget UUID"))
+                .collect::<Result<BTreeSet<_>, _>>()?;
+            let json = capture.json;
+            let record = Record::new(
+                capture.parse()?.capture()?,
+                Operation::Restore {
+                    forgets: forgets.clone(),
+                },
+            )?;
+            let db = database().map_err(Failure::Rejected)?;
+            projects
+                .check_forgets(&db, &forgets)
+                .map_err(Failure::Rejected)?;
+            return save(db, record, json);
+        }
+        Ok(Some(Command::Forgotten(options))) => {
+            return options.forgotten().map_err(Failure::Rejected);
         }
         Ok(Some(Command::Show { id, options })) => {
             return options

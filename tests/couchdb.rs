@@ -310,13 +310,22 @@ fn cli(url: &str, file: &Path) -> Command {
     command
 }
 
+fn run_cli(url: &str, file: &Path, args: &[&str]) -> std::process::Output {
+    let mut command = cli(url, file);
+    command.args(args);
+    if matches!(args[0], "remember" | "correct" | "forget" | "restore") {
+        command.args(["--machine", "example-machine"]);
+    }
+    command.output().unwrap()
+}
+
 fn remember(db: &Database, url: &str, file: &Path) {
     use shigawire::{Author, Authorization, Operation, RecordId, Scope, Source};
     use std::io::Write;
 
     let command = || {
         let mut command = cli(url, file);
-        command.arg("remember");
+        command.args(["remember", "--machine", "example-machine"]);
         command
     };
     let read = |id: &str| {
@@ -328,7 +337,13 @@ fn remember(db: &Database, url: &str, file: &Path) {
     let first = read(std::str::from_utf8(&result.stdout).unwrap().trim());
     let entry = first.entry();
     assert_eq!(entry.capture.authorization, Authorization::Requested);
-    assert!(entry.capture.sources.is_empty());
+    assert_eq!(
+        entry.capture.sources,
+        [Source {
+            machine: Some("example-machine".into()),
+            ..Source::default()
+        }]
+    );
     assert_eq!(
         entry.operation,
         Operation::Remember {
@@ -341,8 +356,16 @@ fn remember(db: &Database, url: &str, file: &Path) {
 
     let activity = entry.capture.activity_id.0.to_string();
     let text = "# Units\n\nUse **metres**.\n";
+    let session = "12345678-1234-4123-8123-123456789abc";
     let mut child = command()
+        .env("CODEX_THREAD_ID", session)
+        .env("CODEX_SESSION_ID", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+        .env("T3CODE_THREAD_ID", "thread:example")
         .args([
+            "--t3-environment",
+            "test/team",
+            "--model",
+            "example-model",
             "--json",
             "--author",
             "agent",
@@ -383,8 +406,14 @@ fn remember(db: &Database, url: &str, file: &Path) {
         saved.capture.sources,
         [
             Source {
+                machine: Some("example-machine".into()),
+                harness: Some("codex".into()),
+                native_session: Some(session.into()),
+                model: Some("example-model".into()),
+                t3_environment: Some("test/team".into()),
+                t3_thread: Some("thread:example".into()),
                 item_id: Some("item".into()),
-                ..Source::default()
+                reference: None,
             },
             Source {
                 reference: Some("https://example.org/units".into()),
@@ -549,6 +578,7 @@ fn recall(db: &Database, url: &str, file: &Path, put: impl Fn(&str, Value) -> Va
     let human = success(&["show", &id(correction), "--all-projects"]);
     assert!(human.contains("2023-11-14"));
     assert!(human.contains("example-session"));
+    assert!(human.contains("T3: https://app.t3.codes/threads/example-environment/example-thread"));
     assert!(human.contains("Use **metric**"));
     db.create(forget).unwrap();
     assert_eq!(run(&["show", &id(correction), "--all-projects"]), missing);
@@ -605,7 +635,7 @@ fn correct(db: &Database, url: &str, file: &Path) {
         .unwrap()
         .unwrap()
     };
-    let run = |args: &[&str]| cli(url, file).args(args).output().unwrap();
+    let run = |args: &[&str]| run_cli(url, file, args);
     let success = |args: &[&str]| {
         let result = run(args);
         assert!(result.status.success(), "{result:?}");
@@ -615,8 +645,14 @@ fn correct(db: &Database, url: &str, file: &Path) {
     let key = "example.org/team/maps";
     let activity = id(&original);
     let mut child = cli(url, file)
+        .env("T3CODE_THREAD_ID", "thread:other")
+        .env("CODEX_THREAD_ID", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
         .args([
             "correct",
+            "--machine",
+            "example-machine",
+            "--t3-thread",
+            "explicit",
             "--id",
             &id(&left),
             "--project",
@@ -644,8 +680,11 @@ fn correct(db: &Database, url: &str, file: &Path) {
     let updated = read(output["id"].as_str().unwrap());
     let entry = updated.entry();
     assert_eq!(entry.capture.authorization, Authorization::Approved);
-    assert_eq!(entry.capture.sources.len(), 1);
-    assert_eq!(entry.capture.sources[0].reference.as_deref(), Some("guide"));
+    assert_eq!(entry.capture.sources.len(), 2);
+    let origin = &entry.capture.sources[0];
+    assert_eq!(origin.t3_thread.as_deref(), Some("explicit"));
+    assert!(origin.native_session.is_none());
+    assert_eq!(entry.capture.sources[1].reference.as_deref(), Some("guide"));
     let scope = Scope::Projects([key.into(), "example.org/team/atlas".into()].into());
     assert_eq!(
         entry.operation,
@@ -744,7 +783,7 @@ fn correct(db: &Database, url: &str, file: &Path) {
 fn forget(db: &Database, url: &str, file: &Path) {
     use shigawire::{Authorization, Operation};
 
-    let run = |args: &[&str]| cli(url, file).args(args).output().unwrap();
+    let run = |args: &[&str]| run_cli(url, file, args);
     let success = |args: &[&str]| {
         let result = run(args);
         assert!(result.status.success(), "{result:?}");
@@ -767,8 +806,6 @@ fn forget(db: &Database, url: &str, file: &Path) {
     let saved = json(&[
         "forget",
         &target,
-        "--machine",
-        "example",
         "--authorization",
         "approved",
         "--activity-id",
@@ -786,6 +823,10 @@ fn forget(db: &Database, url: &str, file: &Path) {
         }
     );
     assert_eq!(first.entry().capture.authorization, Authorization::Approved);
+    assert_eq!(
+        first.entry().capture.sources[0].machine.as_deref(),
+        Some("example-machine")
+    );
     assert_eq!(
         first.entry().capture.sources[1].reference.as_deref(),
         Some("guide")
@@ -816,12 +857,10 @@ fn forget(db: &Database, url: &str, file: &Path) {
         run(&["show", &missing])
     );
     let restored = success(&["restore", "--forget", &id(&first), "--item-id", "item"]);
-    assert_eq!(
-        read(&restored).entry().capture.sources[0]
-            .item_id
-            .as_deref(),
-        Some("item")
-    );
+    let restore = read(&restored);
+    let origin = &restore.entry().capture.sources[0];
+    assert_eq!(origin.machine.as_deref(), Some("example-machine"));
+    assert_eq!(origin.item_id.as_deref(), Some("item"));
     assert_eq!(success(&["forgotten", "--all-projects"]), "");
     assert_eq!(success(&["list", "--project", "other"]), "");
     let unknown = run(&["forget", &missing]);

@@ -82,7 +82,7 @@ fn search_in(
     eligible: &BTreeMap<RecordId, &str>,
     limit: u32,
 ) -> Result<Ranking, Error> {
-    if !(1..=100).contains(&limit) {
+    if !(1..=super::MAX_LIMIT).contains(&limit) {
         return Err(Error::InvalidLimit);
     }
     let query = embed(query)?;

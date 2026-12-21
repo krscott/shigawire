@@ -1,6 +1,6 @@
 use std::io::{self, Write};
 
-use shigawire::index;
+use shigawire::{embedding, index};
 
 use super::{Memory, Options, json_list};
 
@@ -27,15 +27,21 @@ impl Search {
         } else {
             let result = index::hybrid(&db, &selection, &self.query, self.limit)
                 .map_err(|e| e.to_string())?;
-            match result.skipped {
-                Ok(0) => (),
-                Ok(count) => eprintln!(
-                    "warning: incomplete semantic search, skipped {count} memories with no MiniLM tokens"
+            let _ = match result.skipped {
+                Ok(0) => Ok(()),
+                Ok(count) => writeln!(
+                    io::stderr(),
+                    "warning: incomplete semantic search, skipped {count} with no MiniLM tokens"
                 ),
-                Err(error) => eprintln!(
+                Err(index::vectors::Error::Embedding(embedding::Error::Empty)) => writeln!(
+                    io::stderr(),
+                    "warning: query has no MiniLM tokens, showing keyword results only"
+                ),
+                Err(error) => writeln!(
+                    io::stderr(),
                     "warning: semantic search unavailable, showing keyword results only: {error}"
                 ),
-            }
+            };
             result.records
         };
         let memories: Vec<_> = records.iter().filter_map(Memory::from_record).collect();

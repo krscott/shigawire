@@ -3,11 +3,11 @@ use std::hash::{Hash, Hasher};
 
 use rusqlite::Connection;
 
-use super::{Error, Mode, Snapshot, update, vectors};
+use super::{Error, MAX_LIMIT, Mode, Snapshot, update, vectors};
 use crate::{Operation, Record, RecordId, embedding::MiniLm, project::Recall, storage::Database};
 
 // Both rankers see the same candidate budget, even for --limit 1.
-const DEPTH: u32 = 100;
+const DEPTH: u32 = MAX_LIMIT;
 
 /// Refresh and return the top visible memories in the selection, best first.
 /// BM25 uses corpus statistics across all visible projects. Ties break by ID.
@@ -51,7 +51,7 @@ fn candidates(
     limit: u32,
 ) -> Result<Candidates, Error> {
     let expression = expression(query)?;
-    if !(1..=DEPTH).contains(&limit) {
+    if !(1..=MAX_LIMIT).contains(&limit) {
         return Err(Error::InvalidLimit);
     }
     update(db, Mode::Refresh, |snapshot| {
@@ -76,13 +76,16 @@ fn search(
         })
         .collect();
 
+    let mut keywords = Vec::new();
+    if eligible.is_empty() {
+        return Ok(Candidates { eligible, keywords });
+    }
     // Filter before counting ranks so other projects never use a slot.
     let mut statement = snapshot.conn.prepare(
         "SELECT id FROM keywords JOIN records ON records.rowid = keywords.rowid
          WHERE keywords MATCH ?1 ORDER BY bm25(keywords), id",
     )?;
     let mut rows = statement.query([expression])?;
-    let mut keywords = Vec::new();
     while let Some(row) = rows.next()? {
         let id = row
             .get::<_, String>(0)?
@@ -132,17 +135,24 @@ impl Candidates {
 }
 
 fn fuse(keywords: &[RecordId], semantic: &[(RecordId, f64)]) -> Vec<RecordId> {
-    let mut scores = BTreeMap::<_, f64>::new();
-    let weight = |index: usize| 1.0 / (60 + index + 1) as f64;
+    // Keep exact fractions so equal sums always tie. With two rankings of
+    // depth 100, cross products are at most 320 * 160².
+    let mut scores = BTreeMap::new();
+    let mut add = |id, index: usize| {
+        let rank = 60 + index + 1;
+        let (num, den) = scores.entry(id).or_insert((0, 1));
+        *num = *num * rank + *den;
+        *den *= rank;
+    };
     for (i, &id) in keywords.iter().enumerate() {
-        scores.insert(id, weight(i));
+        add(id, i);
     }
     for (i, &(id, _)) in semantic.iter().enumerate() {
-        *scores.entry(id).or_default() += weight(i);
+        add(id, i);
     }
     let mut ranked: Vec<_> = scores.into_iter().collect();
     // Stable sort preserves ascending ID for equal scores.
-    ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+    ranked.sort_by(|(_, (a, b)), (_, (c, d))| (c * b).cmp(&(a * d)));
     ranked.into_iter().map(|(id, _)| id).collect()
 }
 

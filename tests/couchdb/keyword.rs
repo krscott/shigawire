@@ -135,7 +135,7 @@ pub(super) fn exercise(url: &str, file: &Path, put: impl Fn(&str, Value) -> Valu
         serde_json::from_slice::<Value>(&no_tokens.stdout).unwrap(),
         json!([])
     );
-    assert!(String::from_utf8_lossy(&no_tokens.stderr).contains("keyword results only"));
+    assert!(String::from_utf8_lossy(&no_tokens.stderr).contains("query has no MiniLM tokens"));
 
     // A tokenless memory must not displace usable semantic hits.
     success(&["remember", "--machine", "test", "\u{200b}"]);
@@ -162,6 +162,15 @@ pub(super) fn exercise(url: &str, file: &Path, put: impl Fn(&str, Value) -> Valu
     let warning = String::from_utf8(fallback.stderr).unwrap();
     assert!(warning.contains("keyword results only"));
     assert!(!warning.contains("ABC-702") && !warning.contains("private-note"));
+    // A warning write failure must not prevent JSON output.
+    let silent = cli(url, file)
+        .env("XDG_CACHE_HOME", dir.path())
+        .stderr(fs::File::open(&vectors).unwrap())
+        .args(["recall", "ABC-702", "--all-projects", "--json"])
+        .output()
+        .unwrap();
+    assert!(silent.status.success());
+    assert_eq!(String::from_utf8(silent.stdout).unwrap().trim_end(), exact);
     for limit in ["0", "101"] {
         let failed = run(&["recall", "private-query", "--limit", limit]);
         assert!(!failed.status.success());

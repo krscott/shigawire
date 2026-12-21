@@ -117,3 +117,16 @@ fn fusion_rewards_overlap_ignores_raw_scores_and_breaks_ties_by_id() {
     assert_eq!(fuse(&[b, a], &[(a, 0.01)]), [a, b]);
     assert_eq!(fuse(&[], &[(c, 1.), (a, 0.)]), [c, a]);
 }
+
+#[test]
+fn equal_reciprocal_sums_from_different_ranks_tie_by_id() {
+    let id = |n| RecordId(uuid::NonNilUuid::new(uuid::Uuid::from_u128(n)).unwrap());
+    let mut keywords: Vec<_> = (3..=14).map(id).collect();
+    let mut semantic: Vec<_> = (15..=53).map(|n| (id(n), 0.)).collect();
+    // 1/72 + 1/88 = 1/66 + 1/99 = 5/198.
+    keywords[11] = id(1);
+    semantic[27].0 = id(1);
+    keywords[5] = id(2);
+    semantic[38].0 = id(2);
+    assert_eq!(&fuse(&keywords, &semantic)[..2], &[id(1), id(2)]);
+}

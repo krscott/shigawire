@@ -22,6 +22,7 @@ pub mod vectors;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"Shgw");
 const VERSION: i32 = 3;
+const MAX_LIMIT: u32 = 100;
 
 mod keyword;
 pub use keyword::{Hybrid, hybrid, keyword};
@@ -84,7 +85,7 @@ fn cache_root() -> Result<PathBuf, Error> {
         .ok_or(Error::NoCacheHome)
 }
 
-#[derive(Clone)]
+#[cfg_attr(test, derive(Clone))]
 struct Snapshot<'a> {
     conn: &'a Connection,
     records: Vec<Record>,

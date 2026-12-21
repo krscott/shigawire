@@ -132,6 +132,35 @@ Both writes accept the activity, authorization and source options of
 `remember` and follow its output and retry rules. The returned ID identifies
 the new Forget or Restore operation.
 
+## History and activity
+
+```sh
+./result/bin/shigawire history "$id"
+./result/bin/shigawire history "$id" --include-forgotten --json
+./result/bin/shigawire activity
+./result/bin/shigawire activity --activity-id "$activity_id" --project example.org/team/maps --json
+```
+
+`history` starts from any selected memory ID and follows corrections in both
+directions, including concurrent branches and consolidations. Links can cross
+projects. Both commands use the project options of `show` and print only
+selected versions, project keys and links. Forget and Restore appear through
+their selected direct targets. Forgotten versions show their IDs and current
+status but omit text (`markdown: null` in JSON) unless you pass `--include-forgotten`.
+
+`--json` returns an array with one row per local operation. Each row includes
+`id`, `activity_id`, `captured_at_ms` and `operation`. Rows sort by capture time,
+oldest first, then ID. `activity` keeps each group together, ordered by its
+first selected row. Use `supersedes` links to trace corrections across clocks.
+
+For related writes, pass the same `--activity-id` and save each exit status
+and JSON receipt. Each write is atomic and independent. A later rejection
+(exit 1 or argument error 2) leaves earlier successes (exit 0) saved. On
+exit 3, check the reported operation ID before resubmitting. Compare IDs
+with `activity` using the right projects. Local history cannot tell how many
+writes you intended, which failed or were never submitted, or what has yet
+to replicate.
+
 ## Correct
 
 Write a complete replacement using the same Markdown, metadata, output and

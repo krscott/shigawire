@@ -9,6 +9,8 @@ use shigawire::resolve::{Resolution, resolve};
 use shigawire::storage::{Checkpoint, Database, Error};
 use shigawire::{Author, Capture, Operation, Record, RecordId, Scope};
 
+pub mod audit;
+
 #[derive(clap::Args)]
 pub struct Projects {
     /// Replace the current Git project with this exact key. Always include global memories.

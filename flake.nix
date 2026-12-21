@@ -38,6 +38,7 @@
         checks.default = package;
 
         devShells.couchdb = pkgs.mkShell {
+          inherit (package) SHIGAWIRE_MINILM;
           packages = [
             pkgs.cargo
             pkgs.rustc

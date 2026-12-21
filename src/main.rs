@@ -94,9 +94,9 @@ enum Command {
     },
     /// List visible memories, newest first.
     List(recall::Options),
-    /// Search visible memories by relevance after checking local CouchDB.
+    /// Search visible memories by keyword and meaning after checking local CouchDB.
     #[cfg(unix)]
-    Recall(recall::Keyword),
+    Recall(recall::Search),
     /// Rebuild the index after replacing, restoring or purging CouchDB at the same URL.
     #[cfg(unix)]
     Reindex,

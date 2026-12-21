@@ -5,13 +5,16 @@ use crate::{
     storage,
 };
 
-fn hits(conn: &Connection) -> Result<[Vec<RecordId>; 2], Error> {
+fn hits(snapshot: Snapshot<'_>) -> Result<[Vec<RecordId>; 2], Error> {
     let query = expression("use")?;
     let find = |projects| -> Result<Vec<_>, Error> {
-        Ok(search(conn, &Recall::Projects(projects), &query, 10)?
-            .iter()
-            .map(|record| record.entry().id)
-            .collect())
+        Ok(
+            search(snapshot.clone(), &Recall::Projects(projects), &query)?
+                .finish(None, 10)
+                .iter()
+                .map(|record| record.entry().id)
+                .collect(),
+        )
     };
     Ok([
         find(Default::default())?,

@@ -152,6 +152,11 @@ fn refuse_unsafe_or_unrecognized_files_without_modifying_them() {
     fs::set_permissions(&journal, fs::Permissions::from_mode(0o600)).unwrap();
     assert!(attempt().is_err());
     assert_eq!(fs::read(&journal).unwrap(), b"unrelated");
+    fs::write(&journal, b"short").unwrap();
+    assert!(matches!(
+        attempt(),
+        Err(Error::Cache(crate::index::Error::UnexpectedFile))
+    ));
     fs::remove_file(journal).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(attempt().is_err());

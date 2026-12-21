@@ -28,7 +28,7 @@ pub enum Error {
     Cache(#[from] super::Error),
     #[error("cannot access the vector cache: {0}")]
     Io(#[from] io::Error),
-    #[error("cannot use the SQLite vector cache, move it aside if damaged: {0}")]
+    #[error("cannot use the SQLite vector cache: {0}. If damaged, move shigawire/vectors aside")]
     Sqlite(#[from] rusqlite::Error),
 }
 

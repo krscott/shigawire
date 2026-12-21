@@ -37,7 +37,7 @@ pub enum Error {
     #[error("index changed during refresh, retry with a stable cache location")]
     IndexChanged,
     #[error(
-        "unsafe or unrecognized cache file or SQLite sidecar, inspect and move it aside before rebuilding"
+        "unsafe or unrecognized cache file or SQLite sidecar, inspect and move it aside before retrying"
     )]
     UnexpectedFile,
     #[error("cannot access the local index: {0}")]
@@ -290,6 +290,9 @@ fn check_sidecars(path: &Path, recover_journal: bool) -> Result<(), Error> {
             {
                 // SQLite leaves the first eight bytes zero until it syncs the
                 // rollback journal. Don't let recovery unlink unrelated files.
+                if (1..8).contains(&meta.len()) {
+                    return Err(Error::UnexpectedFile);
+                }
                 if meta.len() > 0 {
                     let mut header = [0; 8];
                     File::open(sidecar)?.read_exact(&mut header)?;

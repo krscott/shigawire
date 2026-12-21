@@ -30,3 +30,28 @@ fn reject_bad_input_before_connecting_without_echoing_it() {
         assert!(!error.contains("private"));
     }
 }
+
+#[test]
+fn correct_requires_ids_and_unambiguous_scope_before_connecting() {
+    let id = "00000000-0000-4000-8000-000000000001";
+    for args in [
+        vec![],
+        vec!["--id", "invalid"],
+        vec!["--id", "00000000-0000-0000-0000-000000000000"],
+        vec!["--id", id, "--global", "--to-project", "maps"],
+        vec!["--id", id, "--all-projects", "--project", "maps"],
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_shigawire"))
+            .env_clear()
+            .arg("correct")
+            .args(args)
+            .arg("private")
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert!(!error.contains("SHIGAWIRE_DATABASE_URL"), "{error}");
+        assert!(!error.contains("private"));
+    }
+}

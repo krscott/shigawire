@@ -145,6 +145,7 @@ fn local_storage() {
         Database::new(&format!("{url}/{name}"), "writer", &file).unwrap()
     };
     remember(&database("cli"), &format!("{url}/cli"), &file);
+    correct(&database("correct"), &format!("{url}/correct"), &file);
     recall(&database("recall"), &format!("{url}/recall"), &file, put);
     let db = database("notes");
     let records: Vec<Record> =
@@ -293,18 +294,23 @@ fn local_storage() {
     ));
 }
 
+fn cli(url: &str, file: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_shigawire"));
+    command
+        .env_clear()
+        .env("SHIGAWIRE_DATABASE_URL", url)
+        .env("SHIGAWIRE_USERNAME", "writer")
+        .env("SHIGAWIRE_PASSWORD_FILE", file);
+    command
+}
+
 fn remember(db: &Database, url: &str, file: &Path) {
     use shigawire::{Author, Authorization, Operation, RecordId, Scope, Source};
     use std::io::Write;
 
     let command = || {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_shigawire"));
-        command
-            .env_clear()
-            .env("SHIGAWIRE_DATABASE_URL", url)
-            .env("SHIGAWIRE_USERNAME", "writer")
-            .env("SHIGAWIRE_PASSWORD_FILE", file)
-            .arg("remember");
+        let mut command = cli(url, file);
+        command.arg("remember");
         command
     };
     let read = |id: &str| {
@@ -494,6 +500,19 @@ fn recall(db: &Database, url: &str, file: &Path, put: impl Fn(&str, Value) -> Va
     for record in [original, global, &extra, correction] {
         assert_eq!(run(&["show", &id(record), "--json"]), missing);
     }
+    let stale = run(&["correct", "--id", &id(original), "update"]);
+    assert_eq!(stale.status.code(), Some(1));
+    assert_eq!(
+        stale,
+        run(&[
+            "correct",
+            "--id",
+            &id(correction),
+            "--to-project",
+            "example.org/team/maps",
+            "update"
+        ])
+    );
     let key = "example.org/team/maps";
     let listed = success(&["list", "--include-project", key, "--json"]);
     assert_eq!(listed, success(&["list", "--all-projects", "--json"]));
@@ -529,12 +548,27 @@ fn recall(db: &Database, url: &str, file: &Path, put: impl Fn(&str, Value) -> Va
     assert_eq!(run(&["show", &id(correction), "--all-projects"]), missing);
     assert_eq!(success(&["list", "--all-projects"]), "");
 
+    assert_eq!(
+        stale,
+        run(&[
+            "correct",
+            "--id",
+            &id(correction),
+            "--all-projects",
+            "update"
+        ])
+    );
+
     let invalid = Uuid::new_v4();
     put(
         &format!("recall/{invalid}"),
         json!({"record":{"version":"future"}}),
     );
-    for args in [&["list"][..], &["show", &id(original)]] {
+    for args in [
+        &["list"][..],
+        &["show", &id(original)],
+        &["correct", "--id", &id(original), "update"],
+    ] {
         let result = run(args);
         assert_eq!(result.status.code(), Some(1));
         assert!(result.stdout.is_empty());
@@ -542,4 +576,158 @@ fn recall(db: &Database, url: &str, file: &Path, put: impl Fn(&str, Value) -> Va
         assert!(error.contains("incompatible"));
         assert!(!error.contains("future"));
     }
+}
+
+fn correct(db: &Database, url: &str, file: &Path) {
+    use shigawire::{Author, Authorization, Operation, RecordId, Scope};
+    use std::io::Write;
+
+    let [_, _, left, _, original]: [Record; 5] =
+        serde_json::from_str(include_str!("../src/fixtures/v1.json")).unwrap();
+    let right = Record::new(left.entry().capture.clone(), left.entry().operation.clone()).unwrap();
+    for record in [&original, &left, &right] {
+        db.create(record).unwrap();
+    }
+    let id = |r: &Record| r.entry().id.0.to_string();
+    let read = |id: &str| {
+        db.read(RecordId(
+            uuid::NonNilUuid::new(id.parse().unwrap()).unwrap(),
+        ))
+        .unwrap()
+        .unwrap()
+    };
+    let run = |args: &[&str]| cli(url, file).args(args).output().unwrap();
+    let success = |args: &[&str]| {
+        let result = run(args);
+        assert!(result.status.success(), "{result:?}");
+        assert!(result.stderr.is_empty());
+        String::from_utf8(result.stdout).unwrap().trim().to_owned()
+    };
+    let key = "example.org/team/maps";
+    let activity = id(&original);
+    let mut child = cli(url, file)
+        .args([
+            "correct",
+            "--id",
+            &id(&left),
+            "--project",
+            key,
+            "--activity-id",
+            &activity,
+            "--author",
+            "agent",
+            "--authorization",
+            "approved",
+            "--source",
+            "guide",
+            "--json",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"# Units\n").unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let output: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(output["activity_id"], activity);
+    let updated = read(output["id"].as_str().unwrap());
+    let entry = updated.entry();
+    assert_eq!(entry.capture.authorization, Authorization::Approved);
+    assert_eq!(entry.capture.sources.len(), 1);
+    assert_eq!(entry.capture.sources[0].reference.as_deref(), Some("guide"));
+    let scope = Scope::Projects([key.into(), "example.org/team/atlas".into()].into());
+    assert_eq!(
+        entry.operation,
+        Operation::Remember {
+            markdown: "# Units\n".into(),
+            author: Author::Agent,
+            scope: scope.clone(),
+            supersedes: [left.entry().id].into()
+        }
+    );
+    assert_eq!(read(&id(&left)), left);
+    success(&["show", &id(&right), "--all-projects"]);
+    let merged = success(&[
+        "correct",
+        "--all-projects",
+        "--id",
+        &id(&updated),
+        "--id",
+        &id(&right),
+        "Merged",
+    ]);
+    assert_eq!(
+        read(&merged).entry().operation,
+        Operation::Remember {
+            markdown: "Merged".into(),
+            author: Author::User,
+            scope,
+            supersedes: [entry.id, right.entry().id].into()
+        }
+    );
+
+    let independent = success(&["remember", "Independent"]);
+    let combine = |other: &str| {
+        run(&[
+            "correct",
+            "--include-project",
+            key,
+            "--id",
+            &merged,
+            "--id",
+            other,
+            "private",
+        ])
+    };
+    let missing = combine(&Uuid::new_v4().to_string());
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(missing.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("not visible"));
+    assert_eq!(combine(&id(&left)), missing);
+    assert_eq!(combine(&id(&right)), missing);
+    let conflict = combine(&independent);
+    assert_eq!(conflict.status.code(), Some(1));
+    assert!(conflict.stdout.is_empty());
+    let error = String::from_utf8(conflict.stderr).unwrap();
+    assert!(error.contains("--global") && error.contains("--to-project"));
+    assert!(!error.contains("private"));
+
+    let global = success(&[
+        "correct",
+        "--include-project",
+        key,
+        "--id",
+        &merged,
+        "--id",
+        &independent,
+        "--global",
+        "Combined",
+    ]);
+    assert_eq!(
+        read(&global).entry().operation,
+        Operation::Remember {
+            markdown: "Combined".into(),
+            author: Author::User,
+            scope: Scope::Global,
+            supersedes: [read(&merged).entry().id, read(&independent).entry().id].into()
+        }
+    );
+    let moved = success(&[
+        "correct",
+        "--id",
+        &global,
+        "--to-project",
+        "one",
+        "--to-project",
+        "two",
+        "Moved",
+    ]);
+    assert_eq!(success(&["list", "--json"]), "[]");
+    let list: Value =
+        serde_json::from_str(&success(&["list", "--all-projects", "--json"])).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["id"], moved);
+    assert_eq!(list[0]["scope"], json!({"projects":["one","two"]}));
 }

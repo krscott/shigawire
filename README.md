@@ -68,6 +68,20 @@ with ties by ascending ID. Copy an ID into `show` for the text and sources.
 `show`, with `id`, `author`, `scope`, `markdown` and `capture` (including
 `captured_at_ms` in Unix milliseconds).
 
+## Local index
+
+On Unix, `shigawire::index::rebuild(&db)` scans local CouchDB into memory
+and atomically replaces `$XDG_CACHE_HOME/shigawire/index.sqlite3` (default
+`~/.cache/shigawire/index.sqlite3`). Use a trusted, user-owned cache root.
+The private directory (0700) and file (0600) contain plaintext history,
+including forgotten records. Rebuilding for another database replaces the
+cache and its source URL. Capture and CLI reads work independently of it.
+
+Rebuild after losing the cache or replacing the source database. A failed
+scan leaves the previous file stale. If the file cannot be identified as a
+Shigawire index or SQLite sidecars are present, inspect and move them aside
+privately before retrying.
+
 ## Development
 
 Enter the Rust development shell with `nix develop`.

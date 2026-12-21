@@ -2,6 +2,8 @@
 //! V1 rejects unknown fields and variants. Changes to visibility semantics
 //! require a new version so older readers fail closed.
 
+#[cfg(unix)]
+pub mod index;
 pub mod project;
 pub mod resolve;
 

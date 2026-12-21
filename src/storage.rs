@@ -138,6 +138,10 @@ struct Acknowledgement {
 }
 
 impl Database {
+    pub(crate) fn url(&self) -> &str {
+        &self.url
+    }
+
     /// Load credentials once. Use an account scoped to this database.
     /// Names start with a lowercase ASCII letter and contain up to 128
     /// lowercase ASCII letters, digits, underscores or hyphens.

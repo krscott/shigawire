@@ -11,11 +11,11 @@ base64 = "0.23"
 clap = { version = "4", default-features = false, features = ["derive", "std", "help", "usage"] }
 # ureq's wire traces include Authorization headers and request bodies.
 log = { version = "0.4", features = ["max_level_info"] }
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
+rustix = { version = "1", features = ["process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tempfile = "3"
 thiserror = "2"
 ureq = { version = "3.5", default-features = false }
 uuid = { version = "1.29", default-features = false, features = ["serde", "v4"] }
-
-[dev-dependencies]
-tempfile = "3"

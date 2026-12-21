@@ -92,6 +92,11 @@ fn literal_queries_scope_and_rank_on_fresh_and_reused_index() {
 }
 
 #[test]
+fn repeated_terms_generate_one_phrase_each() {
+    assert_eq!(expression("x y x y").unwrap(), expression("x y").unwrap());
+}
+
+#[test]
 fn reject_blank_nul_and_oversized_queries() {
     assert!(expression(&"Ω".repeat(128)).is_ok());
     for query in ["  ", "a\0b", &"x-".repeat(65), &"Ω".repeat(129)] {

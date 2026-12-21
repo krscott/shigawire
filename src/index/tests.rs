@@ -358,6 +358,8 @@ fn wrong_source_version_and_damaged_caches_restart_from_zero() {
         "INSERT INTO keywords(rowid, markdown) VALUES (100, 'extra')",
         "DELETE FROM keywords_data",
         "DROP TABLE keywords",
+        "PRAGMA writable_schema = ON;
+         UPDATE sqlite_schema SET sql = replace(sql, 'fts5', 'gts5') WHERE name = 'keywords'",
         "UPDATE source SET checkpoint = '\"now\"'",
         "UPDATE source SET checkpoint = '\"different\"'",
         "DELETE FROM records WHERE rowid = 2",

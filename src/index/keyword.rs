@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 
 use rusqlite::{Connection, params};
@@ -30,8 +31,11 @@ fn expression(query: &str) -> Result<String, Error> {
     if query.trim().is_empty() || query.chars().count() > 128 || query.contains('\0') {
         return Err(Error::InvalidQuery);
     }
+    // BM25 tracks every occurrence for each phrase, including duplicates.
+    let mut seen = BTreeSet::new();
     Ok(query
         .split_whitespace()
+        .filter(|term| seen.insert(*term))
         .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
         .collect::<Vec<_>>()
         .join(" OR "))
@@ -69,10 +73,11 @@ fn search(
     Ok(results)
 }
 
-// SQLite integrity_check can miss damaged FTS lookup keys. Cover all four
-// shadow tables of the bundled contentless FTS5 index in primary key order.
+// SQLite integrity_check can miss damaged FTS lookup keys. Cover the FTS5
+// declaration and all four contentless shadow tables in primary key order.
 pub(super) fn hash_index(conn: &Connection, checksum: &mut impl Hasher) -> rusqlite::Result<()> {
     for sql in [
+        "SELECT 0, CAST(sql AS BLOB), 0 FROM sqlite_schema WHERE name = 'keywords'",
         "SELECT id, block, 0 FROM keywords_data ORDER BY id",
         "SELECT segid, term, pgno FROM keywords_idx ORDER BY segid, term",
         "SELECT id, sz, 0 FROM keywords_docsize ORDER BY id",

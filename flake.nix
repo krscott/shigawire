@@ -29,7 +29,7 @@
         packages = {
           "shigawire" = package;
           default = package;
-          embedding-model = pkgs.callPackage ./embedding-model.nix { };
+          embedding-model = package.SHIGAWIRE_MINILM;
         }
         // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
           verus = pkgs.callPackage ./verification/verus.nix { };
@@ -45,16 +45,8 @@
           COUCHDB = "${pkgs.couchdb3}";
         };
 
-        devShells.embedding = pkgs.mkShell {
-          packages = [
-            pkgs.cargo
-            pkgs.rustc
-            pkgs.clippy
-          ];
-          ORT_DYLIB_PATH = "${pkgs.onnxruntime}/lib/libonnxruntime${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
-        };
-
         devShells.default = pkgs.mkShell {
+          inherit (package) SHIGAWIRE_MINILM;
           packages = with pkgs; [
             cargo
             rustc

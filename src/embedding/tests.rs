@@ -1,8 +1,6 @@
-#![cfg(feature = "embedding")]
+use std::fs;
 
-use std::{fs, path::Path};
-
-use shigawire::embedding::{Embedding, Error, MiniLm};
+use super::*;
 
 fn cosine(a: &Embedding, b: &Embedding) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
@@ -11,17 +9,31 @@ fn cosine(a: &Embedding, b: &Embedding) -> f32 {
 #[test]
 fn missing_or_invalid_tokenizer() {
     let dir = tempfile::tempdir().unwrap();
-    assert!(matches!(MiniLm::load(dir.path()), Err(Error::Tokenizer)));
+    assert!(matches!(
+        MiniLm::from_directory(dir.path()),
+        Err(Error::Tokenizer)
+    ));
     fs::write(dir.path().join("tokenizer.json"), "{}").unwrap();
-    assert!(matches!(MiniLm::load(dir.path()), Err(Error::Tokenizer)));
+    assert!(matches!(
+        MiniLm::from_directory(dir.path()),
+        Err(Error::Tokenizer)
+    ));
 }
 
 #[test]
 #[ignore = "requires the cached MiniLM model and CPU ONNX Runtime"]
 fn offline_minilm() {
-    let directory = Path::new("result-embedding-model");
-    let mut model =
-        MiniLm::load(directory).unwrap_or_else(|e| panic!("{}: {e}", directory.display()));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tokenizer.json");
+    let tokenizer = fs::read(bundle().unwrap().join("tokenizer.json")).unwrap();
+    fs::write(&path, &tokenizer).unwrap();
+    assert!(matches!(
+        MiniLm::from_directory(dir.path()),
+        Err(Error::Runtime(_))
+    ));
+
+    // A failed attempt must not poison process-wide runtime initialization.
+    let mut model = MiniLm::load().unwrap_or_else(|e| panic!("{e}"));
     assert!(matches!(model.embed("   "), Err(Error::Empty)));
 
     // Reference cosines from the unpadded Python ONNX Runtime pipeline.
@@ -43,17 +55,32 @@ fn offline_minilm() {
         assert!((cosine(&vector, &vector) - 1.).abs() < 1e-5);
     }
 
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tokenizer.json");
-    let tokenizer = fs::read(directory.join("tokenizer.json")).unwrap();
-    fs::write(&path, &tokenizer).unwrap();
-    assert!(matches!(MiniLm::load(dir.path()), Err(Error::Model(_))));
+    // The CPU runtime is now shared, but each session still opens its own graph.
+    assert!(matches!(
+        MiniLm::from_directory(dir.path()),
+        Err(Error::Model(_))
+    ));
     fs::write(dir.path().join("model.onnx"), b"invalid").unwrap();
-    assert!(matches!(MiniLm::load(dir.path()), Err(Error::Model(_))));
+    assert!(matches!(
+        MiniLm::from_directory(dir.path()),
+        Err(Error::Model(_))
+    ));
 
     // The vocabulary alone cannot detect a tokenizer that treats a sentence as one word.
     let mut config: serde_json::Value = serde_json::from_slice(&tokenizer).unwrap();
     config["pre_tokenizer"] = serde_json::Value::Null;
     fs::write(path, serde_json::to_vec(&config).unwrap()).unwrap();
-    assert!(matches!(MiniLm::load(dir.path()), Err(Error::Tokenizer)));
+    assert!(matches!(
+        MiniLm::from_directory(dir.path()),
+        Err(Error::Tokenizer)
+    ));
+}
+
+#[test]
+fn reject_degenerate_vectors() {
+    for bad in [0., f64::INFINITY, f64::NAN] {
+        let mut sum = [0.; 384];
+        sum[0] = bad;
+        assert!(matches!(normalize(sum), Err(Error::Output)));
+    }
 }

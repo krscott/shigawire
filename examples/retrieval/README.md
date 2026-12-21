@@ -46,50 +46,32 @@ reported separately, even after a hit. Its position still counts. The command
 exits successfully when it can score the input. For eligibility, require
 zero reported violations regardless of relevance.
 
-## Offline model files
+## Offline CPU inference
 
-From the repository root, cache the optional
+The default Nix package bundles the pinned
 [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)
-model (Apache-2.0) before going offline.
+model (Apache-2.0), its tokenizer and CPU ONNX Runtime in
+`result/share/shigawire/`. Nix supplies the absolute bundle path at compile
+time. The CLI and the scorer above never load it.
+
+Call `shigawire::embedding::MiniLm::load()?` once and reuse the session.
+Pass one unprefixed query or memory to `embed`. Text that produces no tokens
+returns an error. A plain Cargo build without the Nix bundle still supports
+the CLI and returns `MissingBundle` from `MiniLm::load()`.
+
+The encoder disables fixed padding and 128-token truncation. To fit the
+[sentence model's 256-token limit](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/blob/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/sentence_bert_config.json),
+each nonoverlapping window holds up to 254 WordPiece tokens plus `[CLS]`
+and `[SEP]`. The model takes `input_ids`, `attention_mask` and `token_type_ids`
+as int64 tensors. The encoder pools `last_hidden_state` across all unpadded
+tokens, including each window's special tokens, and L2-normalizes once per text. This gives
+one 384-dimensional vector, with each window weighted by token count.
+
+`nix build` runs an offline inference test as part of the package build.
+To rerun it separately, cache the development shell and Cargo dependencies
+before going offline.
 
 ```sh
-nix build .#embedding-model --out-link result-embedding-model
-ls result-embedding-model/model.onnx result-embedding-model/tokenizer.json
-```
-
-Keep `result-embedding-model` to protect the files from Nix garbage collection.
-The default build and the scorer above do not need the model.
-
-For local inference, use the same unprefixed text encoding for queries and
-documents. Include special tokens, disable fixed padding and override the
-tokenizer's 128-token truncation with the
-[sentence model's 256-token limit](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/blob/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/sentence_bert_config.json).
-Pass `input_ids`, `attention_mask` and `token_type_ids` as int64 tensors.
-Average `last_hidden_state` over tokens with attention mask 1, then L2-normalize
-the 384-dimensional vector for cosine similarity.
-
-## Rust CPU inference
-
-Enable the `embedding` Cargo feature and use `shigawire::embedding::MiniLm::load`
-with the trusted model directory above. Reuse the session and call `embed`
-with one query or memory at a time. Text that produces no tokens returns
-an error. The optional Nix shell sets `ORT_DYLIB_PATH` to the local ONNX
-Runtime library. Ordinary capture needs neither the runtime nor the model.
-
-Each nonoverlapping window holds up to 254 WordPiece tokens plus `[CLS]`
-and `[SEP]`. The model sees each window independently. Pool all token states,
-including each window's two special tokens, and normalize once per text.
-This weights windows by token count. A short final window contributes less
-than a full one.
-
-Cache the shell and Rust dependencies alongside the model before going offline.
-
-```sh
-nix develop .#embedding -c cargo test --locked --features embedding --no-run
-```
-
-Run the smoke test offline from the repository root.
-
-```sh
-nix develop --offline .#embedding -c cargo test --locked --offline --features embedding --lib --test embedding -- --include-ignored
+nix develop -c cargo test --locked --lib --no-run
+nix develop --offline -c cargo test --locked --offline --lib offline_minilm -- --ignored
 ```

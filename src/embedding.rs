@@ -1,6 +1,6 @@
 //! Local CPU inference with the pinned all-MiniLM-L6-v2 files.
 
-use std::{env, path::Path};
+use std::path::Path;
 
 use once_cell::sync::OnceCell;
 use ort::{environment::Environment, session::Session, value::Tensor};
@@ -21,15 +21,15 @@ pub struct MiniLm {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("missing or incompatible MiniLM tokenizer.json, check the .#embedding-model directory")]
+    #[error("MiniLM bundle unavailable, build with Nix or run Cargo in nix develop")]
+    MissingBundle,
+    #[error("missing or incompatible MiniLM tokenizer.json, check the model bundle")]
     Tokenizer,
-    #[error("set ORT_DYLIB_PATH to the CPU ONNX Runtime library or use nix develop .#embedding")]
-    MissingRuntime,
-    #[error("could not load ONNX Runtime from ORT_DYLIB_PATH: {0}")]
+    #[error("could not load the bundled CPU ONNX Runtime: {0}")]
     Runtime(#[from] ort::LoadDynamicError),
     #[error("could not initialize the CPU session, check ONNX Runtime: {0}")]
     Setup(ort::Error),
-    #[error("could not open MiniLM model.onnx from .#embedding-model: {0}")]
+    #[error("could not open the bundled MiniLM model.onnx: {0}")]
     Model(ort::Error),
     #[error("MiniLM tokenization failed, check tokenizer.json")]
     Tokenization,
@@ -43,9 +43,20 @@ pub enum Error {
     Output,
 }
 
+fn bundle() -> Result<&'static Path, Error> {
+    option_env!("SHIGAWIRE_MINILM")
+        .map(Path::new)
+        .filter(|path| path.is_absolute())
+        .ok_or(Error::MissingBundle)
+}
+
 impl MiniLm {
-    /// Load the trusted local model directory and the runtime named by ORT_DYLIB_PATH.
-    pub fn load(directory: &Path) -> Result<Self, Error> {
+    /// Open the CPU runtime and model bundled at build time.
+    pub fn load() -> Result<Self, Error> {
+        Self::from_directory(bundle()?)
+    }
+
+    fn from_directory(directory: &Path) -> Result<Self, Error> {
         let mut tokenizer =
             Tokenizer::from_file(directory.join("tokenizer.json")).map_err(|_| Error::Tokenizer)?;
         if tokenizer.get_vocab_size(true) != 30522
@@ -68,8 +79,7 @@ impl MiniLm {
         // ONNX Runtime permits only one environment per process, even after a session closes.
         static ENVIRONMENT: OnceCell<Environment> = OnceCell::new();
         let environment = ENVIRONMENT.get_or_try_init(|| -> Result<_, Error> {
-            let runtime = env::var_os("ORT_DYLIB_PATH").ok_or(Error::MissingRuntime)?;
-            ort::init_from(runtime)?
+            ort::init_from(directory.join("onnxruntime"))?
                 .with_telemetry(false)
                 .build()
                 .map_err(Error::Setup)
@@ -137,15 +147,4 @@ fn normalize(sum: [f64; 384]) -> Result<Embedding, Error> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reject_degenerate_vectors() {
-        for bad in [0., f64::INFINITY, f64::NAN] {
-            let mut sum = [0.; 384];
-            sum[0] = bad;
-            assert!(matches!(normalize(sum), Err(Error::Output)));
-        }
-    }
-}
+mod tests;

@@ -2,7 +2,6 @@
 //! V1 rejects unknown fields and variants. Changes to visibility semantics
 //! require a new version so older readers fail closed.
 
-#[cfg(feature = "embedding")]
 pub mod embedding;
 pub mod project;
 pub mod resolve;

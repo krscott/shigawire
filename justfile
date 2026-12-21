@@ -10,7 +10,7 @@ run *args:
     cargo run --locked -- "$@"
 
 test:
-    cargo test --locked --all-features
+    cargo test --locked
     cargo test --locked --example retrieval
 
 # Check proofs with the pinned Verus toolchain on x86_64 Linux.
@@ -82,7 +82,7 @@ _format mode *files:
 lint:
     #!/usr/bin/env bash
     set -euo pipefail
-    cargo clippy --locked --all-targets --all-features -- -D warnings
+    cargo clippy --locked --all-targets -- -D warnings
     while IFS= read -r -d '' file; do
         [[ -f "$file" ]] || continue
         case "$file" in

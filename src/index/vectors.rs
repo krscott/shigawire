@@ -18,7 +18,7 @@ pub enum Error {
     InvalidLimit,
     #[error(transparent)]
     Embedding(#[from] embedding::Error),
-    #[error("cannot prepare the private vector cache: {0}")]
+    #[error("cannot prepare the private shigawire/vectors cache: {0}")]
     Cache(#[from] super::Error),
     #[error("cannot access the vector cache: {0}")]
     Io(#[from] io::Error),

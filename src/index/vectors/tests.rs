@@ -119,6 +119,24 @@ fn repair_damaged_values_and_reject_non_unit_vectors() {
 }
 
 #[test]
+fn follow_only_the_trusted_cache_root() {
+    let root = private_root();
+    let alias = root.path().join("link");
+    symlink(root.path(), &alias).unwrap();
+    run(&alias, b"a", &[(1, "best")], 1);
+    assert_eq!(run(root.path(), b"a", &[(1, "best")], 1).1, ["query"]);
+
+    let dir = alias.join("shigawire/vectors");
+    let moved = root.path().join("moved");
+    fs::rename(&dir, &moved).unwrap();
+    symlink(moved, dir).unwrap();
+    assert!(matches!(
+        search_in(&alias, b"a", encode, "query", &BTreeMap::new(), 1),
+        Err(Error::Cache(crate::index::Error::UnsafeDirectory))
+    ));
+}
+
+#[test]
 fn refuse_unsafe_or_unrecognized_files_without_modifying_them() {
     let root = private_root();
     let root = root.path();

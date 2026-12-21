@@ -29,7 +29,7 @@ pub enum Error {
     #[error("set an absolute XDG_CACHE_HOME or HOME for the local index")]
     NoCacheHome,
     #[error(
-        "expected an owned cache root without group or other write access and a private shigawire directory (0700)"
+        "expected an owned cache root without group or other write access and private shigawire cache directories (0700)"
     )]
     UnsafeDirectory,
     #[error("cache directory replaced during update, retry with a stable cache location")]
@@ -37,7 +37,7 @@ pub enum Error {
     #[error("index changed during refresh, retry with a stable cache location")]
     IndexChanged,
     #[error(
-        "unrecognized index file or SQLite sidecar, inspect and move it aside before rebuilding"
+        "unsafe or unrecognized cache file or SQLite sidecar, inspect and move it aside before rebuilding"
     )]
     UnexpectedFile,
     #[error("cannot access the local index: {0}")]
@@ -87,19 +87,27 @@ fn update(db: &Database, mode: Mode) -> Result<(), Error> {
 }
 
 fn private_directory(root: &Path) -> Result<PathBuf, Error> {
-    private_subdirectory(root, "shigawire")
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(root)?;
+    // SQLite NOFOLLOW also rejects symlinks in ancestors. Resolve the trusted
+    // cache root only, leaving private components subject to symlink checks.
+    let root = root.canonicalize()?;
+    let parent = root.metadata()?;
+    if parent.uid() != rustix::process::geteuid().as_raw() || parent.mode() & 0o022 != 0 {
+        return Err(Error::UnsafeDirectory);
+    }
+    private_subdirectory(&root, "shigawire")
 }
 
 fn private_subdirectory(root: &Path, name: &str) -> Result<PathBuf, Error> {
     let dir = root.join(name);
     let uid = rustix::process::geteuid().as_raw();
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true).mode(0o700).create(root)?;
-    let parent = root.metadata()?;
-    if parent.uid() != uid || parent.mode() & 0o022 != 0 {
-        return Err(Error::UnsafeDirectory);
-    }
-    builder.create(&dir)?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
     let meta = dir.symlink_metadata()?;
     if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o777 != 0o700 {
         return Err(Error::UnsafeDirectory);

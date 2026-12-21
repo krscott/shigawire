@@ -12,6 +12,7 @@ use shigawire::{
 };
 use uuid::NonNilUuid;
 
+mod origin;
 mod recall;
 
 /// Shigawire is an offline-first personal knowledge base.
@@ -109,34 +110,7 @@ struct CaptureArgs {
     #[arg(long)]
     source: Vec<String>,
     #[command(flatten)]
-    origin: Origin,
-}
-
-/// Optional provenance for a single session item.
-#[derive(clap::Args)]
-#[command(next_help_heading = "Session source")]
-struct Origin {
-    /// Machine where the memory originated.
-    #[arg(long)]
-    machine: Option<String>,
-    /// Agent application or runtime.
-    #[arg(long)]
-    harness: Option<String>,
-    /// Model that produced the memory.
-    #[arg(long)]
-    model: Option<String>,
-    /// Session ID assigned by the harness.
-    #[arg(long)]
-    native_session: Option<String>,
-    /// T3 environment ID for the thread.
-    #[arg(long)]
-    t3_environment: Option<String>,
-    /// T3 thread ID.
-    #[arg(long)]
-    t3_thread: Option<String>,
-    /// Specific message or session item ID.
-    #[arg(long)]
-    item_id: Option<String>,
+    origin: origin::Origin,
 }
 
 fn markdown(input: Option<String>) -> Result<String, &'static str> {
@@ -216,24 +190,7 @@ impl CaptureArgs {
                 .ok_or("--activity-id must be a non-nil UUID")?,
             None => NonNilUuid::new_v4(),
         };
-        let origin = Source {
-            machine: self.origin.machine,
-            harness: self.origin.harness,
-            model: self.origin.model,
-            native_session: self.origin.native_session,
-            t3_environment: self.origin.t3_environment,
-            t3_thread: self.origin.t3_thread,
-            item_id: self.origin.item_id,
-            reference: None,
-        };
-        let mut sources = Vec::new();
-        if origin != Source::default() {
-            sources.push(origin);
-        }
-        sources.extend(self.source.into_iter().map(|reference| Source {
-            reference: Some(reference),
-            ..Source::default()
-        }));
+        let sources = self.origin.sources(self.source);
         Ok(Metadata {
             activity_id: ActivityId(activity_id),
             authorization,

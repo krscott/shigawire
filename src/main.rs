@@ -94,6 +94,12 @@ enum Command {
     },
     /// List visible memories, newest first.
     List(recall::Options),
+    /// Search visible memories by relevance after checking local CouchDB.
+    #[cfg(unix)]
+    Recall(recall::Keyword),
+    /// Rebuild the index after replacing, restoring or purging CouchDB at the same URL.
+    #[cfg(unix)]
+    Reindex,
 }
 
 #[derive(clap::Args)]
@@ -406,13 +412,20 @@ fn run() -> Result<(), Failure> {
                 .map_err(Failure::Rejected);
         }
         Ok(Some(Command::List(options))) => return options.run(None).map_err(Failure::Rejected),
+        #[cfg(unix)]
+        Ok(Some(Command::Recall(query))) => return query.run().map_err(Failure::Rejected),
+        #[cfg(unix)]
+        Ok(Some(Command::Reindex)) => {
+            return shigawire::index::rebuild(&database().map_err(Failure::Rejected)?)
+                .map_err(|error| Failure::Rejected(error.to_string()));
+        }
         Ok(None) => Cli::command().print_help(),
         Err(error) if error.use_stderr() => {
             use clap::error::ErrorKind;
             let hint = match error.kind() {
                 ErrorKind::InvalidSubcommand => "See 'shigawire --help' for commands.",
                 ErrorKind::UnknownArgument => {
-                    "Check options with --help. For remember or correct, quote Markdown as one argument and put -- before text starting with a hyphen, or pipe it to stdin."
+                    "Check options with --help. Quote the query or Markdown as one argument and put -- before text starting with a hyphen. For remember or correct, you can also pipe Markdown to stdin."
                 }
                 _ => "Check arguments with 'shigawire <command> --help'.",
             };

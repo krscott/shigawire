@@ -12,7 +12,7 @@ use std::{
 use rusqlite::{Connection, OpenFlags, params};
 
 use crate::{
-    Record,
+    Operation, Record,
     resolve::resolve,
     storage::{self, Checkpoint, Database},
 };
@@ -20,12 +20,19 @@ use crate::{
 pub mod vectors;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"Shgw");
-const VERSION: i32 = 2;
+const VERSION: i32 = 3;
+
+mod keyword;
+pub use keyword::keyword;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("cannot update index from CouchDB: {0}")]
     Source(#[from] storage::Error),
+    #[error("expected a nonblank search query up to 128 characters without NUL characters")]
+    InvalidQuery,
+    #[error("expected a recall limit from 1 to 100")]
+    InvalidLimit,
     #[error("set an absolute XDG_CACHE_HOME or HOME for the local index")]
     NoCacheHome,
     #[error(
@@ -42,7 +49,7 @@ pub enum Error {
     UnexpectedFile,
     #[error("cannot access the local index: {0}")]
     Io(#[from] io::Error),
-    #[error("cannot write the local SQLite index: {0}")]
+    #[error("cannot access the local SQLite index: {0}")]
     Sqlite(#[from] rusqlite::Error),
 }
 
@@ -50,14 +57,14 @@ pub enum Error {
 /// first empty page. Concurrent writes may extend the scan or arrive after it.
 /// An error leaves any prior index in place. Never use it as a fallback.
 pub fn rebuild(db: &Database) -> Result<(), Error> {
-    update(db, Mode::Rebuild)
+    update(db, Mode::Rebuild, |_| Ok(()))
 }
 
 /// Resume from the last successful scan, rebuilding on a cache miss.
 /// Always polls local CouchDB through an empty page. After replacing, restoring
 /// or purging a database at the same URL, call [`rebuild`] first.
 pub fn refresh(db: &Database) -> Result<(), Error> {
-    update(db, Mode::Refresh)
+    update(db, Mode::Refresh, |_| Ok(()))
 }
 
 enum Mode {
@@ -76,8 +83,14 @@ fn cache_root() -> Result<PathBuf, Error> {
         .ok_or(Error::NoCacheHome)
 }
 
-fn update(db: &Database, mode: Mode) -> Result<(), Error> {
-    update_in(&cache_root()?, db.url(), mode, |since, records| {
+// Query the same connection we validated or built while still holding the lock.
+// Another database can replace the published path as soon as the lock drops.
+fn update<T>(
+    db: &Database,
+    mode: Mode,
+    read: impl FnOnce(&Connection) -> Result<T, Error>,
+) -> Result<T, Error> {
+    update_in(&cache_root()?, db.url(), mode, read, |since, records| {
         let (_, next) = db.read_changes(since, 32.try_into().unwrap(), |record| {
             records.push(record);
             Ok::<_, storage::Error>(())
@@ -113,12 +126,13 @@ fn private_subdirectory(root: &Path, name: &str) -> Result<PathBuf, Error> {
     Ok(dir)
 }
 
-fn update_in(
+fn update_in<T>(
     root: &Path,
     url: &str,
     mode: Mode,
+    read: impl FnOnce(&Connection) -> Result<T, Error>,
     mut page: impl FnMut(&Checkpoint, &mut Vec<Record>) -> Result<Checkpoint, storage::Error>,
-) -> Result<(), Error> {
+) -> Result<T, Error> {
     // Serialize scans as well as publication so an older scan cannot win a race.
     prepare_root(root)?;
     let dir = private_subdirectory(root, "shigawire")?;
@@ -133,7 +147,7 @@ fn update_in(
         (Mode::Refresh, Some(meta)) => load(&path, url)
             .ok()
             .flatten()
-            .map(|(since, records)| (Some(meta), since, records)),
+            .map(|(conn, since, records)| (Some((meta, conn)), since, records)),
         _ => None,
     };
     let (mut unchanged, mut since, mut records) = cached.unwrap_or_default();
@@ -141,14 +155,14 @@ fn update_in(
         let before = records.len();
         let next = page(&since, &mut records)?;
         if records.len() == before {
-            if let Some(original) = unchanged
+            if let Some((original, conn)) = unchanged
                 && next == since
             {
                 check_directory(&lock, &dir)?;
                 if check_destination(&path)? != Some(original) {
                     return Err(Error::IndexChanged);
                 }
-                return Ok(());
+                return read(&conn);
             }
             since = next;
             break;
@@ -181,7 +195,8 @@ fn update_in(
              id TEXT PRIMARY KEY,
              record TEXT NOT NULL,
              visible INTEGER NOT NULL CHECK(visible IN (0,1))
-         ) STRICT;",
+         ) STRICT;
+         CREATE VIRTUAL TABLE keywords USING fts5(markdown, content='');",
     )?;
     let checkpoint = serde_json::to_string(&since).expect("checkpoints serialize as JSON");
     let mut checksum = DefaultHasher::new();
@@ -190,32 +205,43 @@ fn update_in(
         // resolve has rejected conflicting deliveries under the same ID.
         let mut insert =
             tx.prepare("INSERT INTO records VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING")?;
+        let mut index = tx.prepare("INSERT INTO keywords(rowid, markdown) VALUES (?, ?)")?;
         for record in &records {
             let id = record.entry().id;
             let json = serde_json::to_string(record).expect("records serialize as JSON");
             let row = (id.0.to_string(), json, visible.contains(&id));
             if insert.execute(params![row.0, row.1, row.2])? == 1 {
-                row.hash(&mut checksum);
+                let rowid = tx.last_insert_rowid();
+                (rowid, &row).hash(&mut checksum);
+                if row.2
+                    && let Operation::Remember { markdown, .. } = &record.entry().operation
+                {
+                    index.execute(params![rowid, markdown])?;
+                }
             }
         }
     }
-    tx.execute(
+    // FTS5 flushes pending postings at commit. The staging file stays private
+    // until the checksum and checkpoint have also been written.
+    tx.commit()?;
+    keyword::hash_index(&conn, &mut checksum)?;
+    conn.execute(
         "INSERT INTO source VALUES (?, ?, ?)",
         params![url, checkpoint, checksum.finish() as i64],
     )?;
-    tx.commit()?;
+    let result = read(&conn)?;
     conn.close().map_err(|(_, error)| error)?;
     check_destination(&path)?;
     // A cache migration may have copied the staging file mid-transaction.
     file.reopen()?;
     file.persist(path).map_err(|e| e.error)?;
-    Ok(())
+    Ok(result)
 }
 
 // SQLite integrity checks alone cannot detect lost rows or changes to valid
 // JSON, visibility or the checkpoint. This checksum is for accidental damage
 // in a trusted cache. A change to Rust's hash format just forces a rebuild.
-fn load(path: &Path, url: &str) -> rusqlite::Result<Option<(Checkpoint, Vec<Record>)>> {
+fn load(path: &Path, url: &str) -> rusqlite::Result<Option<(Connection, Checkpoint, Vec<Record>)>> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     conn.execute_batch("PRAGMA temp_store = MEMORY; PRAGMA trusted_schema = OFF;")?;
     let version: i32 = conn.query_one("PRAGMA user_version", [], |row| row.get(0))?;
@@ -237,17 +263,20 @@ fn load(path: &Path, url: &str) -> rusqlite::Result<Option<(Checkpoint, Vec<Reco
     let mut checksum = DefaultHasher::new();
     (url, token).hash(&mut checksum);
     let mut records = Vec::new();
-    let mut stmt = conn.prepare("SELECT id, record, visible FROM records ORDER BY rowid")?;
+    let mut stmt = conn.prepare("SELECT rowid, id, record, visible FROM records ORDER BY rowid")?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
-        let data: (String, String, bool) = (row.get(0)?, row.get(1)?, row.get(2)?);
-        data.hash(&mut checksum);
+        let data: (String, String, bool) = (row.get(1)?, row.get(2)?, row.get(3)?);
+        (row.get::<_, i64>(0)?, &data).hash(&mut checksum);
         let Ok(record) = serde_json::from_str(&data.1) else {
             return Ok(None);
         };
         records.push(record);
     }
-    Ok((checksum.finish() as i64 == expected).then_some((since, records)))
+    drop(rows);
+    drop(stmt);
+    keyword::hash_index(&conn, &mut checksum)?;
+    Ok((checksum.finish() as i64 == expected).then_some((conn, since, records)))
 }
 
 fn check_directory(file: &File, path: &Path) -> Result<(), Error> {

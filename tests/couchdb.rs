@@ -20,6 +20,8 @@ use uuid::Uuid;
 
 #[path = "couchdb/audit.rs"]
 mod audit;
+#[path = "couchdb/keyword.rs"]
+mod keyword;
 
 struct Server(Child);
 
@@ -147,6 +149,8 @@ fn local_storage() {
         );
         Database::new(&format!("{url}/{name}"), "writer", &file).unwrap()
     };
+    database("keyword");
+    keyword::exercise(&format!("{url}/keyword"), &file, put);
     remember(&database("cli"), &format!("{url}/cli"), &file);
     correct(&database("correct"), &format!("{url}/correct"), &file);
     forget(&database("forget"), &format!("{url}/forget"), &file);
@@ -458,19 +462,21 @@ fn remember(db: &Database, url: &str, file: &Path) {
     assert!(!error.contains("private"));
 }
 
+fn isolated_command(directory: &Path, program: &str) -> Command {
+    let mut command = Command::new(program);
+    command
+        .current_dir(directory)
+        .env_clear()
+        .env("PATH", env::var_os("PATH").unwrap())
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    command
+}
+
 fn recall(db: &Database, url: &str, file: &Path, put: impl Fn(&str, Value) -> Value) {
     use shigawire::Operation;
 
     let directory = tempfile::tempdir().unwrap();
-    let command = |program: &str| {
-        let mut command = Command::new(program);
-        command
-            .current_dir(directory.path())
-            .env_clear()
-            .env("PATH", env::var_os("PATH").unwrap())
-            .env("GIT_CONFIG_NOSYSTEM", "1");
-        command
-    };
+    let command = |program: &str| isolated_command(directory.path(), program);
     assert!(
         command("git")
             .args(["init", "--quiet"])

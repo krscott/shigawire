@@ -11,7 +11,7 @@ pub(super) fn private_root() -> tempfile::TempDir {
         .unwrap()
 }
 
-fn fixture() -> [Record; 5] {
+pub(super) fn fixture() -> [Record; 5] {
     serde_json::from_str(include_str!("../fixtures/v1.json")).unwrap()
 }
 
@@ -213,7 +213,7 @@ fn rejects_shared_or_redirected_directories_and_unrecognized_files() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "unknown");
 }
 
-fn checkpoint(token: &str) -> Checkpoint {
+pub(super) fn checkpoint(token: &str) -> Checkpoint {
     Checkpoint::try_from(token.to_owned()).unwrap()
 }
 

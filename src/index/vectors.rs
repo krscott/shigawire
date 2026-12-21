@@ -88,8 +88,12 @@ fn search_in(
     let query = embed(query)?;
     let mut ranking = Ranking::default();
 
+    // SQLite NOFOLLOW also rejects symlinks in ancestors. Resolve the trusted
+    // root only, leaving private components subject to symlink checks.
+    super::prepare_root(root)?;
+    let app = super::private_subdirectory(&root.canonicalize()?, "shigawire")?;
+    let dir = super::private_subdirectory(&app, "vectors")?;
     // Serialize vector updates separately from publication of the main index.
-    let dir = super::private_subdirectory(&super::private_directory(root)?, "vectors")?;
     let lock = File::open(&dir)?;
     lock.lock()?;
     super::check_directory(&lock, &dir)?;
@@ -171,7 +175,7 @@ fn open(dir: &Path) -> Result<Connection, Error> {
                  key BLOB PRIMARY KEY,
                  value BLOB NOT NULL,
                  checksum BLOB NOT NULL
-             ) STRICT, WITHOUT ROWID;",
+             ) STRICT;",
         )?;
         conn.close().map_err(|(_, e)| e)?;
         file.persist_noclobber(&path).map_err(|e| e.error)?;

@@ -86,19 +86,16 @@ fn update(db: &Database, mode: Mode) -> Result<(), Error> {
     })
 }
 
-fn private_directory(root: &Path) -> Result<PathBuf, Error> {
+fn prepare_root(root: &Path) -> Result<(), Error> {
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(root)?;
-    // SQLite NOFOLLOW also rejects symlinks in ancestors. Resolve the trusted
-    // cache root only, leaving private components subject to symlink checks.
-    let root = root.canonicalize()?;
     let parent = root.metadata()?;
     if parent.uid() != rustix::process::geteuid().as_raw() || parent.mode() & 0o022 != 0 {
         return Err(Error::UnsafeDirectory);
     }
-    private_subdirectory(&root, "shigawire")
+    Ok(())
 }
 
 fn private_subdirectory(root: &Path, name: &str) -> Result<PathBuf, Error> {
@@ -123,7 +120,8 @@ fn update_in(
     mut page: impl FnMut(&Checkpoint, &mut Vec<Record>) -> Result<Checkpoint, storage::Error>,
 ) -> Result<(), Error> {
     // Serialize scans as well as publication so an older scan cannot win a race.
-    let dir = private_directory(root)?;
+    prepare_root(root)?;
+    let dir = private_subdirectory(root, "shigawire")?;
     let lock = File::open(&dir)?;
     lock.lock()?;
     let path = dir.join("index.sqlite3");

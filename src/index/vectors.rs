@@ -86,6 +86,7 @@ fn search_in(
         return Err(Error::InvalidLimit);
     }
     let query = embed(query)?;
+    let query_norm_sq = dot(&query, &query);
     let mut ranking = Ranking::default();
 
     // SQLite NOFOLLOW also rejects symlinks in ancestors. Resolve the trusted
@@ -147,7 +148,10 @@ fn search_in(
             }
             vector
         };
-        let score = dot(&query, &vector);
+        // Storing unit vectors as f32 can change their lengths enough to
+        // reverse the order of nearly identical matches.
+        let norms = (query_norm_sq * dot(&vector, &vector)).sqrt();
+        let score = (dot(&query, &vector) / norms).clamp(-1., 1.);
         // BTreeMap visits ties in ID order. Keep only the best k scores.
         let pos = ranking.hits.partition_point(|&(_, other)| other >= score);
         if pos < limit as usize {

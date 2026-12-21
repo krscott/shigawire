@@ -14,6 +14,7 @@ fn encode(text: &str) -> Result<Embedding, embedding::Error> {
     let mut vector = [0.; 384];
     match text {
         "query" | "best" => vector[0] = 1.,
+        "almost" => vector[..2].copy_from_slice(&[1., 0.0001]),
         "near" => vector[..2].copy_from_slice(&[0.6, 0.8]),
         "far" => vector[0] = -1.,
         "empty" => return Err(embedding::Error::Empty),
@@ -52,7 +53,10 @@ fn rank_only_current_inputs_across_replacements_and_model_changes() {
         2,
     );
     assert_eq!(calls, ["query", "far", "near", "best"]);
-    assert_eq!(result.hits, [(id(4), 1.), (id(2), f64::from(0.6_f32))]);
+    assert_eq!(result.hits[0], (id(4), 1.));
+    assert_eq!(result.hits[1].0, id(2));
+    assert!((result.hits[1].1 - 0.6).abs() < 1e-7);
+    assert_eq!(result.hits.len(), 2);
 
     rebuild();
     // The old best is no longer eligible. The same ID in another
@@ -71,6 +75,15 @@ fn rank_only_current_inputs_across_replacements_and_model_changes() {
         ["query", "best"]
     );
     assert!(run(root, b"a", &[], 1).0.hits.is_empty());
+}
+
+#[test]
+fn exact_match_outranks_a_near_duplicate_after_f32_rounding() {
+    let root = private_root();
+    for _ in 0..2 {
+        let (ranking, _) = run(root.path(), b"a", &[(1, "almost"), (2, "best")], 1);
+        assert_eq!(ranking.hits, [(id(2), 1.)]);
+    }
 }
 
 #[test]

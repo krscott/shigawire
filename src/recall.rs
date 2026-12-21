@@ -1,4 +1,5 @@
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -9,7 +10,7 @@ use shigawire::storage::{Checkpoint, Database, Error};
 use shigawire::{Author, Capture, Operation, Record, RecordId, Scope};
 
 #[derive(clap::Args)]
-pub struct Options {
+pub struct Projects {
     /// Replace the current Git project with this exact key. Always include global memories.
     #[arg(long)]
     project: Option<String>,
@@ -19,12 +20,18 @@ pub struct Options {
     /// Include every project.
     #[arg(long, conflicts_with_all = ["project", "include_project"])]
     all_projects: bool,
+}
+
+#[derive(clap::Args)]
+pub struct Options {
+    #[command(flatten)]
+    projects: Projects,
     /// Print full memories as JSON (one object for show, an array for list).
     #[arg(long)]
     json: bool,
 }
 
-impl Options {
+impl Projects {
     fn selection(&self) -> Result<Recall, &'static str> {
         if self.all_projects {
             return Ok(Recall::All);
@@ -36,12 +43,35 @@ impl Options {
         Ok(recall)
     }
 
-    pub fn run(self, id: Option<RecordId>) -> Result<(), String> {
+    pub fn correction_scope(
+        &self,
+        db: &Database,
+        parents: &BTreeSet<RecordId>,
+        requested: Option<Scope>,
+    ) -> Result<Scope, String> {
         let selection = self.selection()?;
-        let records =
-            history(&super::database()?).map_err(|e| format!("cannot read local history: {e}"))?;
-        let memories = visible(&records, &selection)
-            .map_err(|e| format!("cannot resolve local history: {e}"))?;
+        let records = history(db)?;
+        let mut selected = visible(&records, &selection)?;
+        selected.retain(|m| parents.contains(&m.id));
+        if selected.len() != parents.len() {
+            return Err("one or more IDs are not visible in the selected projects".into());
+        }
+        if let Some(scope) = requested {
+            return Ok(scope);
+        }
+        let first = selected.first().ok_or("provide at least one --id")?.scope;
+        if selected.iter().any(|m| m.scope != first) {
+            return Err("different scopes require --global or --to-project".into());
+        }
+        Ok(first.clone())
+    }
+}
+
+impl Options {
+    pub fn run(self, id: Option<RecordId>) -> Result<(), String> {
+        let selection = self.projects.selection()?;
+        let records = history(&super::database()?)?;
+        let memories = visible(&records, &selection)?;
         let mut out = io::stdout().lock();
         let result = match id {
             Some(id) => {
@@ -62,14 +92,16 @@ impl Options {
     }
 }
 
-fn history(db: &Database) -> Result<Vec<Record>, Error> {
+fn history(db: &Database) -> Result<Vec<Record>, String> {
     let mut records = Vec::new();
     let mut checkpoint = Checkpoint::default();
     loop {
-        let (count, next) = db.read_changes::<Error>(&checkpoint, 32.try_into().unwrap(), |r| {
-            records.push(r);
-            Ok(())
-        })?;
+        let (count, next) = db
+            .read_changes::<Error>(&checkpoint, 32.try_into().unwrap(), |r| {
+                records.push(r);
+                Ok(())
+            })
+            .map_err(|e| format!("cannot read local history: {e}"))?;
         if count == 0 {
             return Ok(records);
         }
@@ -87,8 +119,10 @@ struct Memory<'a> {
     markdown: &'a str,
 }
 
-fn visible<'a>(records: &'a [Record], selection: &Recall) -> Result<Vec<Memory<'a>>, Error> {
-    let mut ids = resolve(records).map_err(|_| Error::Conflict)?.visible;
+fn visible<'a>(records: &'a [Record], selection: &Recall) -> Result<Vec<Memory<'a>>, String> {
+    let mut ids = resolve(records)
+        .map_err(|_| format!("cannot resolve local history: {}", Error::Conflict))?
+        .visible;
     let mut memories = Vec::new();
     for record in records {
         let entry = record.entry();

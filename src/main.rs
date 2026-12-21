@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::env;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::Path;
@@ -24,10 +25,32 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Save one Markdown memory in local CouchDB.
-    Remember(Box<Remember>),
+    Remember {
+        /// Canonical project key (repeatable). Defaults to global even inside Git.
+        #[arg(long)]
+        project: Vec<String>,
+        #[command(flatten)]
+        input: Box<Input>,
+    },
+    /// Replace visible memories with one new memory. Inherit their scope if it matches.
+    Correct {
+        /// Visible memory UUID to supersede (repeat for each memory).
+        #[arg(long, required = true)]
+        id: Vec<String>,
+        /// Make the replacement global.
+        #[arg(long, conflicts_with = "to_project")]
+        global: bool,
+        /// Set the replacement's exact project keys (repeatable).
+        #[arg(long, value_name = "KEY")]
+        to_project: Vec<String>,
+        #[command(flatten)]
+        input: Box<Input>,
+        #[command(flatten, next_help_heading = "Find memories to replace")]
+        projects: recall::Projects,
+    },
     /// Show one visible memory with its sources.
     Show {
-        /// Memory UUID returned by remember.
+        /// Memory UUID returned by remember or correct.
         id: String,
         #[command(flatten)]
         options: recall::Options,
@@ -40,12 +63,12 @@ enum Command {
 #[command(
     after_help = "Set SHIGAWIRE_DATABASE_URL, SHIGAWIRE_USERNAME and SHIGAWIRE_PASSWORD_FILE for local CouchDB."
 )]
-struct Remember {
+struct Input {
     /// UTF-8 text up to 1 MiB. Omit to read private or multiline text from stdin.
     markdown: Option<String>,
-    /// Canonical project key (repeatable). Defaults to global even inside Git.
+    /// Print a JSON object with id and activity_id.
     #[arg(long)]
-    project: Vec<String>,
+    json: bool,
     /// Who wrote the memory: user, agent or agent-inference.
     #[arg(long, default_value = "user")]
     author: String,
@@ -58,9 +81,6 @@ struct Remember {
     /// Cite a document or URL without fetching it (repeatable).
     #[arg(long)]
     source: Vec<String>,
-    /// Print a JSON object with id and activity_id.
-    #[arg(long)]
-    json: bool,
     #[command(flatten)]
     origin: Origin,
 }
@@ -112,8 +132,22 @@ fn markdown(input: Option<String>) -> Result<String, &'static str> {
     String::from_utf8(bytes).map_err(|_| "Markdown must be UTF-8")
 }
 
-impl Remember {
-    fn record(self) -> Result<Record, &'static str> {
+fn memory_id(id: &str) -> Result<RecordId, &'static str> {
+    id.parse()
+        .ok()
+        .and_then(NonNilUuid::new)
+        .map(RecordId)
+        .ok_or("expected a non-nil memory UUID")
+}
+
+struct Draft {
+    capture: Capture,
+    author: Author,
+    markdown: String,
+}
+
+impl Input {
+    fn read(self) -> Result<Draft, &'static str> {
         let author = match self.author.as_str() {
             "user" => Author::User,
             "agent" => Author::Agent,
@@ -152,30 +186,39 @@ impl Remember {
             reference: Some(reference),
             ..Source::default()
         }));
-        let operation = Operation::Remember {
-            markdown: markdown(self.markdown)?,
-            author,
-            scope: if self.project.is_empty() {
-                Scope::Global
-            } else {
-                Scope::Projects(self.project.into_iter().collect())
-            },
-            supersedes: Default::default(),
-        };
+        let markdown = markdown(self.markdown)?;
+        if markdown.trim().is_empty() {
+            return Err("memory Markdown cannot be blank");
+        }
         let captured_at_ms = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_err(|_| "system clock precedes the Unix epoch")?
             .as_millis()
             .try_into()
             .map_err(|_| "system clock out of range")?;
-        Record::new(
-            Capture {
+        Ok(Draft {
+            author,
+            markdown,
+            capture: Capture {
                 activity_id: ActivityId(activity_id),
                 captured_at_ms,
                 authorization,
                 sources,
             },
-            operation,
+        })
+    }
+}
+
+impl Draft {
+    fn record(self, scope: Scope, supersedes: BTreeSet<RecordId>) -> Result<Record, &'static str> {
+        Record::new(
+            self.capture,
+            Operation::Remember {
+                markdown: self.markdown,
+                author: self.author,
+                scope,
+                supersedes,
+            },
         )
     }
 }
@@ -191,6 +234,12 @@ fn database() -> Result<Database, String> {
 enum Failure {
     Rejected(String),
     CheckDocument(String),
+}
+
+impl From<&'static str> for Failure {
+    fn from(message: &'static str) -> Self {
+        Self::Rejected(message.into())
+    }
 }
 
 fn persist(
@@ -217,12 +266,7 @@ fn persist(
     })
 }
 
-fn remember(args: Remember) -> Result<(), Failure> {
-    let json = args.json;
-    let record = args
-        .record()
-        .map_err(|error| Failure::Rejected(error.into()))?;
-    let db = database().map_err(Failure::Rejected)?;
+fn save(db: Database, record: Record, json: bool) -> Result<(), Failure> {
     persist(&record, |record| db.create(record))?;
     let id = record.entry().id;
     let output = if json {
@@ -240,14 +284,47 @@ fn remember(args: Remember) -> Result<(), Failure> {
 
 fn run() -> Result<(), Failure> {
     let output = match Cli::try_parse().map(|cli| cli.command) {
-        Ok(Some(Command::Remember(args))) => return remember(*args),
+        Ok(Some(Command::Remember { project, input })) => {
+            let scope = if project.is_empty() {
+                Scope::Global
+            } else {
+                Scope::Projects(project.into_iter().collect())
+            };
+            let json = input.json;
+            let record = input.read()?.record(scope, BTreeSet::new())?;
+            return save(database().map_err(Failure::Rejected)?, record, json);
+        }
+        Ok(Some(Command::Correct {
+            id,
+            global,
+            to_project,
+            projects,
+            input,
+        })) => {
+            let parents = id
+                .iter()
+                .map(|id| memory_id(id))
+                .collect::<Result<BTreeSet<_>, _>>()?;
+            let scope = if global {
+                Some(Scope::Global)
+            } else if !to_project.is_empty() {
+                Some(Scope::Projects(to_project.into_iter().collect()))
+            } else {
+                None
+            };
+            let json = input.json;
+            // Finish reading stdin before checking whether the parents are still visible.
+            let draft = input.read()?;
+            let db = database().map_err(Failure::Rejected)?;
+            let scope = projects
+                .correction_scope(&db, &parents, scope)
+                .map_err(Failure::Rejected)?;
+            return save(db, draft.record(scope, parents)?, json);
+        }
         Ok(Some(Command::Show { id, options })) => {
-            let id = id
-                .parse()
-                .ok()
-                .and_then(NonNilUuid::new)
-                .ok_or_else(|| Failure::Rejected("expected a non-nil memory UUID".into()))?;
-            return options.run(Some(RecordId(id))).map_err(Failure::Rejected);
+            return options
+                .run(Some(memory_id(&id)?))
+                .map_err(Failure::Rejected);
         }
         Ok(Some(Command::List(options))) => return options.run(None).map_err(Failure::Rejected),
         Ok(None) => Cli::command().print_help(),
@@ -256,7 +333,7 @@ fn run() -> Result<(), Failure> {
             let hint = match error.kind() {
                 ErrorKind::InvalidSubcommand => "See 'shigawire --help' for commands.",
                 ErrorKind::UnknownArgument => {
-                    "Check options with --help. For remember, quote Markdown as one argument and put -- before text starting with a hyphen, or pipe it to stdin."
+                    "Check options with --help. For remember or correct, quote Markdown as one argument and put -- before text starting with a hyphen, or pipe it to stdin."
                 }
                 _ => "Check arguments with 'shigawire <command> --help'.",
             };

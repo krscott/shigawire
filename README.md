@@ -68,6 +68,30 @@ with ties by ascending ID. Copy an ID into `show` for the text and sources.
 `show`, with `id`, `author`, `scope`, `markdown` and `capture` (including
 `captured_at_ms` in Unix milliseconds).
 
+## Correct
+
+Write a complete replacement using the same Markdown, metadata, output and
+retry rules as `remember`. Repeat `--id` to consolidate independent memories
+or concurrent corrections. Only the named memories are superseded.
+
+```sh
+./result/bin/shigawire correct --id "$id" 'Use centimetres for heights.'
+./result/bin/shigawire correct --id "$left" --id "$right" --global < combined.md
+./result/bin/shigawire correct --id "$old" --project example.org/team/maps \
+  --to-project example.org/team/atlas --json < updated.md
+```
+
+Every ID must be visible under the same project selection as `show`.
+On `correct`, `--project` only selects memories to replace.
+The replacement inherits the full scope shared by the inputs. To change
+it, use `--global` or repeat `--to-project KEY` for the complete new set.
+You must choose one of these when the input scopes differ.
+
+The CLI checks local history after reading Markdown. Another writer can
+still act concurrently or offline. After replication, use `list --all-projects`
+to find separate corrections, even if their scopes changed. Pass
+`--all-projects` to `correct` to select across projects by ID.
+
 ## Development
 
 Enter the Rust development shell with `nix develop`.

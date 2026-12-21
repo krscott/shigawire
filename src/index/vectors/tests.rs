@@ -145,6 +145,8 @@ fn refuse_unsafe_or_unrecognized_files_without_modifying_them() {
     assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o600);
     let attempt = || search_in(root, b"a", encode, "query", &[(id(1), "far")].into(), 1);
     let journal = dir.join("cache.sqlite3-journal");
+    assert_eq!(journal.metadata().unwrap().len(), 0);
+    fs::remove_file(&journal).unwrap();
     symlink("missing", &journal).unwrap();
     assert!(attempt().is_err());
     fs::remove_file(&journal).unwrap();
@@ -220,4 +222,30 @@ fn commit_across_batch_boundaries_and_reuse_all_vectors() {
         assert_eq!(ranking.hits.len(), 100);
         assert_eq!(ranking.hits[99], (id(100), 1.));
     }
+}
+
+#[test]
+fn finishing_an_evicted_batch_preserves_the_replacement_journal() {
+    let root = private_root();
+    let root = root.path();
+    let dir = root.join("shigawire/vectors");
+    let journal = dir.join("cache.sqlite3-journal");
+    let eligible = [(id(1), "best"), (id(2), "near")].into();
+    let _ = search_in(
+        root,
+        b"a",
+        |text| {
+            if text == "near" {
+                assert!(journal.exists());
+                fs::rename(&dir, root.join("evicted")).unwrap();
+                fs::create_dir(&dir).unwrap();
+                fs::write(&journal, b"replacement").unwrap();
+            }
+            encode(text)
+        },
+        "query",
+        &eligible,
+        2,
+    );
+    assert_eq!(fs::read(journal).unwrap(), b"replacement");
 }

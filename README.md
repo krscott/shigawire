@@ -196,23 +196,37 @@ as `list`. By default this includes global memories and the current Git project.
 ./result/bin/shigawire recall --keyword-only -- '--dry-run'
 ```
 
-Keyword search is the default. It uses local SQLite FTS5 without loading a
-model or fetching sources. Quote the query as one argument (up to 128 characters).
-Any whitespace-separated term can match. Punctuation usually
+By default, recall combines SQLite FTS5 keyword search with exact cosine
+similarity from the bundled MiniLM model on the local CPU. It can return
+memories without shared words, even when the closest matches are weak.
+It never fetches sources or generates answers. Use `--keyword-only` for
+literal searches without loading the model or accessing the vector cache.
+
+Quote the query as one argument (up to 128 characters). For keyword search,
+any whitespace-separated term can match. Punctuation usually
 separates adjacent tokens within a term, so `LUX-471` also finds `lux 471`.
 FTS operators are ordinary text. Arguments may appear in process listings
 and shell history.
 
 Results show full memories as in `show`, or a JSON array with `--json`.
-The default limit is 10 (range 1–100). Only selected visible memories can
-take a result slot. BM25 relevance uses word statistics across all visible
-projects, with ties broken by ascending ID.
+The default limit is 10 (range 1–100). Each ranking contributes its top 100
+visible, in-scope memories so changing the limit only truncates the result.
+Reciprocal rank fusion adds `1 / (60 + rank)` per ranking where the ID occurs,
+starting at rank 1. All ties break by ascending ID. Keyword relevance (BM25)
+uses word statistics across all visible projects.
+
+The first search can take longer while MiniLM embeds uncached memories.
+If model loading, inference or vector caching fails, recall warns on stderr
+and returns fresh keyword matches only. Memories with no MiniLM tokens
+remain searchable by keyword and a warning reports the skipped count.
 
 ## Local index
 
 **After replacing, restoring or purging CouchDB at the same URL, run
 `./result/bin/shigawire reindex` before recall.** This rebuilds the entire
-index from local history. No initial setup is required.
+history and keyword index from local CouchDB. No initial setup is required.
+Hybrid recall rebuilds missing vectors on demand for the selected memories,
+reusing validated vectors for identical text. `reindex` itself needs no model.
 
 Each `recall` validates the local cache and polls local CouchDB from the saved
 checkpoint through the first empty changes page. A missing, incompatible

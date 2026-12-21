@@ -1,6 +1,7 @@
 //! Rebuildable local SQLite index. Only CouchDB is authoritative.
 
 use std::{
+    collections::BTreeSet,
     env,
     fs::{self, File},
     hash::{DefaultHasher, Hash, Hasher},
@@ -12,7 +13,7 @@ use std::{
 use rusqlite::{Connection, OpenFlags, params};
 
 use crate::{
-    Operation, Record,
+    Operation, Record, RecordId,
     resolve::resolve,
     storage::{self, Checkpoint, Database},
 };
@@ -23,7 +24,7 @@ const APPLICATION_ID: i32 = i32::from_be_bytes(*b"Shgw");
 const VERSION: i32 = 3;
 
 mod keyword;
-pub use keyword::keyword;
+pub use keyword::{Hybrid, hybrid, keyword};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -83,12 +84,19 @@ fn cache_root() -> Result<PathBuf, Error> {
         .ok_or(Error::NoCacheHome)
 }
 
+#[derive(Clone)]
+struct Snapshot<'a> {
+    conn: &'a Connection,
+    records: Vec<Record>,
+    visible: BTreeSet<RecordId>,
+}
+
 // Query the same connection we validated or built while still holding the lock.
 // Another database can replace the published path as soon as the lock drops.
 fn update<T>(
     db: &Database,
     mode: Mode,
-    read: impl FnOnce(&Connection) -> Result<T, Error>,
+    read: impl FnOnce(Snapshot<'_>) -> Result<T, Error>,
 ) -> Result<T, Error> {
     update_in(&cache_root()?, db.url(), mode, read, |since, records| {
         let (_, next) = db.read_changes(since, 32.try_into().unwrap(), |record| {
@@ -130,7 +138,7 @@ fn update_in<T>(
     root: &Path,
     url: &str,
     mode: Mode,
-    read: impl FnOnce(&Connection) -> Result<T, Error>,
+    read: impl FnOnce(Snapshot<'_>) -> Result<T, Error>,
     mut page: impl FnMut(&Checkpoint, &mut Vec<Record>) -> Result<Checkpoint, storage::Error>,
 ) -> Result<T, Error> {
     // Serialize scans as well as publication so an older scan cannot win a race.
@@ -144,10 +152,13 @@ fn update_in<T>(
     // Recover from cache damage by scanning from zero. Source errors always
     // propagate, including errors after partially processing a page.
     let cached = match (mode, previous) {
-        (Mode::Refresh, Some(meta)) => load(&path, url)
-            .ok()
-            .flatten()
-            .map(|(conn, since, records)| (Some((meta, conn)), since, records)),
+        (Mode::Refresh, Some(meta)) => load(&path, url).ok().flatten().map(|cached| {
+            (
+                Some((meta, cached.conn, cached.visible)),
+                cached.since,
+                cached.records,
+            )
+        }),
         _ => None,
     };
     let (mut unchanged, mut since, mut records) = cached.unwrap_or_default();
@@ -155,14 +166,18 @@ fn update_in<T>(
         let before = records.len();
         let next = page(&since, &mut records)?;
         if records.len() == before {
-            if let Some((original, conn)) = unchanged
+            if let Some((original, conn, visible)) = unchanged
                 && next == since
             {
                 check_directory(&lock, &dir)?;
                 if check_destination(&path)? != Some(original) {
                     return Err(Error::IndexChanged);
                 }
-                return read(&conn);
+                return read(Snapshot {
+                    conn: &conn,
+                    records,
+                    visible,
+                });
             }
             since = next;
             break;
@@ -229,7 +244,11 @@ fn update_in<T>(
         "INSERT INTO source VALUES (?, ?, ?)",
         params![url, checkpoint, checksum.finish() as i64],
     )?;
-    let result = read(&conn)?;
+    let result = read(Snapshot {
+        conn: &conn,
+        records,
+        visible,
+    })?;
     conn.close().map_err(|(_, error)| error)?;
     check_destination(&path)?;
     // A cache migration may have copied the staging file mid-transaction.
@@ -238,10 +257,17 @@ fn update_in<T>(
     Ok(result)
 }
 
+struct Cached {
+    conn: Connection,
+    since: Checkpoint,
+    records: Vec<Record>,
+    visible: BTreeSet<RecordId>,
+}
+
 // SQLite integrity checks alone cannot detect lost rows or changes to valid
 // JSON, visibility or the checkpoint. This checksum is for accidental damage
 // in a trusted cache. A change to Rust's hash format just forces a rebuild.
-fn load(path: &Path, url: &str) -> rusqlite::Result<Option<(Connection, Checkpoint, Vec<Record>)>> {
+fn load(path: &Path, url: &str) -> rusqlite::Result<Option<Cached>> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     conn.execute_batch("PRAGMA temp_store = MEMORY; PRAGMA trusted_schema = OFF;")?;
     let version: i32 = conn.query_one("PRAGMA user_version", [], |row| row.get(0))?;
@@ -263,20 +289,29 @@ fn load(path: &Path, url: &str) -> rusqlite::Result<Option<(Connection, Checkpoi
     let mut checksum = DefaultHasher::new();
     (url, token).hash(&mut checksum);
     let mut records = Vec::new();
+    let mut visible = BTreeSet::new();
     let mut stmt = conn.prepare("SELECT rowid, id, record, visible FROM records ORDER BY rowid")?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         let data: (String, String, bool) = (row.get(1)?, row.get(2)?, row.get(3)?);
         (row.get::<_, i64>(0)?, &data).hash(&mut checksum);
-        let Ok(record) = serde_json::from_str(&data.1) else {
+        let Ok(record) = serde_json::from_str::<Record>(&data.1) else {
             return Ok(None);
         };
+        if data.2 {
+            visible.insert(record.entry().id);
+        }
         records.push(record);
     }
     drop(rows);
     drop(stmt);
     keyword::hash_index(&conn, &mut checksum)?;
-    Ok((checksum.finish() as i64 == expected).then_some((conn, since, records)))
+    Ok((checksum.finish() as i64 == expected).then_some(Cached {
+        conn,
+        since,
+        records,
+        visible,
+    }))
 }
 
 fn check_directory(file: &File, path: &Path) -> Result<(), Error> {

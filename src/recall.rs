@@ -10,9 +10,9 @@ use shigawire::storage::{Checkpoint, Database, Error};
 use shigawire::{Author, Capture, Operation, Record, RecordId, Scope};
 
 #[cfg(unix)]
-mod keyword;
+mod search;
 #[cfg(unix)]
-pub use keyword::Keyword;
+pub use search::Search;
 pub mod audit;
 
 #[derive(clap::Args)]

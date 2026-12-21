@@ -5,10 +5,10 @@ use shigawire::index;
 use super::{Memory, Options, json_list};
 
 #[derive(clap::Args)]
-pub struct Keyword {
+pub struct Search {
     /// Quote up to 128 characters as one argument. Put -- before a query starting with a hyphen.
     query: String,
-    /// Use only keyword search (currently the default).
+    /// Skip MiniLM and its vector cache.
     #[arg(long)]
     keyword_only: bool,
     /// Maximum number of matches (1–100).
@@ -18,11 +18,26 @@ pub struct Keyword {
     options: Options,
 }
 
-impl Keyword {
+impl Search {
     pub fn run(self) -> Result<(), String> {
         let selection = self.options.projects.selection()?;
-        let records = index::keyword(&crate::database()?, &selection, &self.query, self.limit)
-            .map_err(|e| e.to_string())?;
+        let db = crate::database()?;
+        let records = if self.keyword_only {
+            index::keyword(&db, &selection, &self.query, self.limit).map_err(|e| e.to_string())?
+        } else {
+            let result = index::hybrid(&db, &selection, &self.query, self.limit)
+                .map_err(|e| e.to_string())?;
+            match result.skipped {
+                Ok(0) => (),
+                Ok(count) => eprintln!(
+                    "warning: incomplete semantic search, skipped {count} memories with no MiniLM tokens"
+                ),
+                Err(error) => eprintln!(
+                    "warning: semantic search unavailable, showing keyword results only: {error}"
+                ),
+            }
+            result.records
+        };
         let memories: Vec<_> = records.iter().filter_map(Memory::from_record).collect();
         let mut out = io::stdout().lock();
         if self.options.json {

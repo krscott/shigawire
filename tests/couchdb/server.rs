@@ -107,12 +107,16 @@ pub struct Local {
     pub auth: String,
 }
 
+pub fn private_dir() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap()
+}
+
 impl Local {
     pub fn new() -> Self {
-        let dir = tempfile::Builder::new()
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir()
-            .unwrap();
+        let dir = private_dir();
         let admin = Uuid::new_v4().to_string();
         let auth = format!("Basic {}", BASE64_STANDARD.encode(format!("admin:{admin}")));
         let agent: Agent = Agent::config_builder()

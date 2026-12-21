@@ -73,10 +73,10 @@ fn recall(
     query: &str,
 ) -> Vec<String> {
     let usage = cache.join("usage");
-    let mut cmd = Command::new(env::var_os("GNU_TIME").unwrap());
+    let mut cmd = Command::new(env::var_os("GNU_TIME").expect("run in nix develop .#couchdb"));
     cmd.args(["-f", "rss_kib=%M user_s=%U sys_s=%S", "-o"])
         .arg(&usage)
-        .arg(env::var_os("SHIGAWIRE_CLI").unwrap())
+        .arg(env::var_os("SHIGAWIRE_CLI").expect("set SHIGAWIRE_CLI to the packaged binary"))
         .args([
             "recall",
             "--json",
@@ -140,10 +140,14 @@ fn benchmark() {
     let size: usize = env::var("BENCH_SIZE")
         .expect("set BENCH_SIZE")
         .parse()
-        .unwrap();
+        .expect("BENCH_SIZE must be a positive integer");
     let (suite, docs) = fixtures();
     let baseline = docs.iter().filter(|d| d.exclude.is_none()).count();
-    assert!((baseline + 1..=100_000).contains(&size));
+    assert!(
+        (baseline + 1..=100_000).contains(&size),
+        "BENCH_SIZE must be between {} and 100000",
+        baseline + 1
+    );
     let local = server::Local::new();
     local.database("bench");
     insert(&local, docs.iter().map(|d| json!(d.record)));
@@ -162,7 +166,7 @@ fn benchmark() {
             }),
         );
     };
-    let root = tempfile::tempdir().unwrap();
+    let root = server::private_dir();
     for eligible in [baseline, size] {
         println!("eligible={eligible}");
         add_jobs(baseline..eligible, &mut distractors);

@@ -3,6 +3,7 @@
 use std::{
     env,
     fs::{self, File},
+    hash::{DefaultHasher, Hash, Hasher},
     io::{self, ErrorKind, Read},
     os::unix::fs::{DirBuilderExt, MetadataExt},
     path::{Path, PathBuf},
@@ -17,11 +18,11 @@ use crate::{
 };
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"Shgw");
-const VERSION: i32 = 1;
+const VERSION: i32 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("cannot rebuild index from CouchDB: {0}")]
+    #[error("cannot update index from CouchDB: {0}")]
     Source(#[from] storage::Error),
     #[error("set an absolute XDG_CACHE_HOME or HOME for the local index")]
     NoCacheHome,
@@ -29,8 +30,10 @@ pub enum Error {
         "expected an owned cache root without group or other write access and a private shigawire directory (0700)"
     )]
     UnsafeDirectory,
-    #[error("cache directory replaced during rebuild, retry with a stable cache location")]
+    #[error("cache directory replaced during update, retry with a stable cache location")]
     DirectoryReplaced,
+    #[error("index changed during refresh, retry with a stable cache location")]
+    IndexChanged,
     #[error(
         "unrecognized index file or SQLite sidecar, inspect and move it aside before rebuilding"
     )]
@@ -45,6 +48,22 @@ pub enum Error {
 /// first empty page. Concurrent writes may extend the scan or arrive after it.
 /// An error leaves any prior index in place. Never use it as a fallback.
 pub fn rebuild(db: &Database) -> Result<(), Error> {
+    update(db, Mode::Rebuild)
+}
+
+/// Resume from the last successful scan, rebuilding on a cache miss.
+/// Always polls local CouchDB through an empty page. After replacing, restoring
+/// or purging a database at the same URL, call [`rebuild`] first.
+pub fn refresh(db: &Database) -> Result<(), Error> {
+    update(db, Mode::Refresh)
+}
+
+enum Mode {
+    Rebuild,
+    Refresh,
+}
+
+fn update(db: &Database, mode: Mode) -> Result<(), Error> {
     let absolute = |key| {
         env::var_os(key)
             .map(PathBuf::from)
@@ -54,19 +73,12 @@ pub fn rebuild(db: &Database) -> Result<(), Error> {
         .or_else(|| absolute("HOME").map(|home| home.join(".cache")))
         .ok_or(Error::NoCacheHome)?;
 
-    rebuild_in(&root, db.url(), || {
-        let mut history = Vec::new();
-        let mut since = Checkpoint::default();
-        loop {
-            let (count, next) = db.read_changes(&since, 32.try_into().unwrap(), |record| {
-                history.push(record);
-                Ok::<_, storage::Error>(())
-            })?;
-            if count == 0 {
-                return Ok(history);
-            }
-            since = next;
-        }
+    update_in(&root, db.url(), mode, |since, records| {
+        let (_, next) = db.read_changes(since, 32.try_into().unwrap(), |record| {
+            records.push(record);
+            Ok::<_, storage::Error>(())
+        })?;
+        Ok(next)
     })
 }
 
@@ -88,19 +100,49 @@ fn private_directory(root: &Path) -> Result<PathBuf, Error> {
     Ok(dir)
 }
 
-fn rebuild_in(
+fn update_in(
     root: &Path,
     url: &str,
-    scan: impl FnOnce() -> Result<Vec<Record>, storage::Error>,
+    mode: Mode,
+    mut page: impl FnMut(&Checkpoint, &mut Vec<Record>) -> Result<Checkpoint, storage::Error>,
 ) -> Result<(), Error> {
     // Serialize scans as well as publication so an older scan cannot win a race.
     let dir = private_directory(root)?;
     let lock = File::open(&dir)?;
     lock.lock()?;
     let path = dir.join("index.sqlite3");
-    check_destination(&path)?;
+    let previous = check_destination(&path)?;
 
-    let records = scan()?;
+    // Recover from cache damage by scanning from zero. Source errors always
+    // propagate, including errors after partially processing a page.
+    let cached = match (mode, previous) {
+        (Mode::Refresh, Some(meta)) => load(&path, url)
+            .ok()
+            .flatten()
+            .map(|(since, records)| (Some(meta), since, records)),
+        _ => None,
+    };
+    let (mut unchanged, mut since, mut records) = cached.unwrap_or_default();
+    loop {
+        let before = records.len();
+        let next = page(&since, &mut records)?;
+        if records.len() == before {
+            if let Some(original) = unchanged
+                && next == since
+            {
+                check_directory(&lock, &dir)?;
+                if check_destination(&path)? != Some(original) {
+                    return Err(Error::IndexChanged);
+                }
+                return Ok(());
+            }
+            since = next;
+            break;
+        }
+        unchanged = None;
+        since = next;
+    }
+
     let visible = resolve(&records)
         .map_err(|_| storage::Error::Conflict)?
         .visible;
@@ -109,25 +151,27 @@ fn rebuild_in(
         .tempfile_in(&dir)?;
     // Eviction can replace the directory while a scan holds the old lock.
     // Check after creating the staging file, before writing any history.
-    let locked = lock.metadata()?;
-    let current = dir.symlink_metadata()?;
-    if (locked.dev(), locked.ino()) != (current.dev(), current.ino()) {
-        return Err(Error::DirectoryReplaced);
-    }
+    check_directory(&lock, &dir)?;
     let mut conn = Connection::open_with_flags(file.path(), OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     conn.execute_batch("PRAGMA temp_store = MEMORY; PRAGMA journal_mode = MEMORY;")?;
     let tx = conn.transaction()?;
     tx.pragma_update(None, "application_id", APPLICATION_ID)?;
     tx.pragma_update(None, "user_version", VERSION)?;
     tx.execute_batch(
-        "CREATE TABLE source(url TEXT NOT NULL) STRICT;
+        "CREATE TABLE source(
+             url TEXT NOT NULL,
+             checkpoint TEXT NOT NULL,
+             checksum INTEGER NOT NULL
+         ) STRICT;
          CREATE TABLE records(
              id TEXT PRIMARY KEY,
              record TEXT NOT NULL,
              visible INTEGER NOT NULL CHECK(visible IN (0,1))
          ) STRICT;",
     )?;
-    tx.execute("INSERT INTO source VALUES (?)", [url])?;
+    let checkpoint = serde_json::to_string(&since).expect("checkpoints serialize as JSON");
+    let mut checksum = DefaultHasher::new();
+    (url, &checkpoint).hash(&mut checksum);
     {
         // resolve has rejected conflicting deliveries under the same ID.
         let mut insert =
@@ -135,9 +179,16 @@ fn rebuild_in(
         for record in &records {
             let id = record.entry().id;
             let json = serde_json::to_string(record).expect("records serialize as JSON");
-            insert.execute(params![id.0.to_string(), json, visible.contains(&id)])?;
+            let row = (id.0.to_string(), json, visible.contains(&id));
+            if insert.execute(params![row.0, row.1, row.2])? == 1 {
+                row.hash(&mut checksum);
+            }
         }
     }
+    tx.execute(
+        "INSERT INTO source VALUES (?, ?, ?)",
+        params![url, checkpoint, checksum.finish() as i64],
+    )?;
     tx.commit()?;
     conn.close().map_err(|(_, error)| error)?;
     check_destination(&path)?;
@@ -147,8 +198,63 @@ fn rebuild_in(
     Ok(())
 }
 
-// Never open the old database with SQLite or pair a replacement with a stale journal.
-fn check_destination(path: &Path) -> Result<(), Error> {
+// SQLite integrity checks alone cannot detect lost rows or changes to valid
+// JSON, visibility or the checkpoint. This checksum is for accidental damage
+// in a trusted cache. A change to Rust's hash format just forces a rebuild.
+fn load(path: &Path, url: &str) -> rusqlite::Result<Option<(Checkpoint, Vec<Record>)>> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    conn.execute_batch("PRAGMA temp_store = MEMORY; PRAGMA trusted_schema = OFF;")?;
+    let version: i32 = conn.query_one("PRAGMA user_version", [], |row| row.get(0))?;
+    if version != VERSION
+        || conn.query_one("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))? != "ok"
+    {
+        return Ok(None);
+    }
+    let (source, token, expected): (String, String, i64) =
+        conn.query_one("SELECT url, checkpoint, checksum FROM source", [], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+    if source != url {
+        return Ok(None);
+    }
+    let Ok(since) = serde_json::from_str(&token) else {
+        return Ok(None);
+    };
+    let mut checksum = DefaultHasher::new();
+    (url, token).hash(&mut checksum);
+    let mut records = Vec::new();
+    let mut stmt = conn.prepare("SELECT id, record, visible FROM records ORDER BY rowid")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let data: (String, String, bool) = (row.get(0)?, row.get(1)?, row.get(2)?);
+        data.hash(&mut checksum);
+        let Ok(record) = serde_json::from_str(&data.1) else {
+            return Ok(None);
+        };
+        records.push(record);
+    }
+    Ok((checksum.finish() as i64 == expected).then_some((since, records)))
+}
+
+fn check_directory(file: &File, path: &Path) -> Result<(), Error> {
+    let original = file.metadata()?;
+    let current = path.symlink_metadata()?;
+    if (original.dev(), original.ino()) != (current.dev(), current.ino()) {
+        return Err(Error::DirectoryReplaced);
+    }
+    Ok(())
+}
+
+// Never pair a replacement with a stale journal. Return an identity only when
+// it is safe to open for reuse, including no WAL mode (which can create sidecars).
+#[derive(PartialEq)]
+struct Identity {
+    device: u64,
+    inode: u64,
+    ctime: (i64, i64),
+}
+
+fn check_destination(path: &Path) -> Result<Option<Identity>, Error> {
     for suffix in ["-journal", "-wal", "-shm"] {
         let mut sidecar = path.as_os_str().to_owned();
         sidecar.push(suffix);
@@ -159,7 +265,7 @@ fn check_destination(path: &Path) -> Result<(), Error> {
         }
     }
     match path.symlink_metadata() {
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
         Ok(meta) if !meta.is_file() || meta.nlink() != 1 => return Err(Error::UnexpectedFile),
         Ok(_) => (),
@@ -176,7 +282,15 @@ fn check_destination(path: &Path) -> Result<(), Error> {
     if !header.starts_with(b"SQLite format 3\0") || header[68..] != APPLICATION_ID.to_be_bytes() {
         return Err(Error::UnexpectedFile);
     }
-    Ok(())
+    let meta = file.metadata()?;
+    Ok((header[18..20] == [1, 1]
+        && meta.uid() == rustix::process::geteuid().as_raw()
+        && meta.mode() & 0o777 == 0o600)
+        .then_some(Identity {
+            device: meta.dev(),
+            inode: meta.ino(),
+            ctime: (meta.ctime(), meta.ctime_nsec()),
+        }))
 }
 
 #[cfg(test)]

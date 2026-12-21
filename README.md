@@ -94,19 +94,24 @@ to find separate corrections, even if their scopes changed. Pass
 
 ## Local index
 
-On Unix, `shigawire::index::rebuild(&db)` scans local CouchDB into memory
-and atomically replaces `$XDG_CACHE_HOME/shigawire/index.sqlite3` (default
-`~/.cache/shigawire/index.sqlite3`). Use a trusted, user-owned cache root.
-The private directory (0700) and file (0600) contain plaintext history,
-including forgotten records. Rebuilding for another database replaces the
-cache and its source URL. Capture and CLI reads work independently of it.
+On Unix, `shigawire::index::refresh(&db)` polls local CouchDB through the
+first empty changes page. It validates the local history in memory and
+fetches only changes since the saved checkpoint. A missing, incompatible
+or damaged cache, or a different database URL, starts a full scan. After
+replacing, restoring or purging the database at the same URL, **call
+`shigawire::index::rebuild(&db)`** to force a full scan.
 
-Rebuild after losing the cache or replacing the source database. A failed
-scan leaves the previous file stale. If the file cannot be identified as a
-Shigawire index or SQLite sidecars are present, inspect and move them aside
-privately before retrying. An interrupted rebuild can leave a private
-`index.sqlite3.tmp-*` file containing history. Once no rebuild is running,
-you can discard leftover staging files.
+Changes cause visibility to be recomputed across all projects. History,
+visibility and the checkpoint are published together by replacing
+`$XDG_CACHE_HOME/shigawire/index.sqlite3` (default
+`~/.cache/shigawire/index.sqlite3`). If an update fails, treat the previous
+index as stale and retry. Capture and CLI reads are independent of the index.
+
+Use a trusted, user-owned cache root. The private directory (0700) and file
+(0600) contain the database URL and plaintext history, including forgotten
+records. If the index is unrecognizable or SQLite sidecars are present,
+inspect and move them aside privately before retrying. Once no update is
+running, you can discard leftover private `index.sqlite3.tmp-*` files.
 
 ## Development
 

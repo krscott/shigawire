@@ -6,11 +6,9 @@ use crate::{
 };
 
 fn hits(snapshot: Snapshot<'_>) -> Result<[Vec<RecordId>; 2], Error> {
-    let query = expression("use")?;
     let find = |projects| -> Result<Vec<_>, Error> {
         Ok(
-            search(snapshot.clone(), &Recall::Projects(projects), &query)?
-                .finish(None, 10)
+            search(snapshot.clone(), &Recall::Projects(projects), "use", 10)?
                 .iter()
                 .map(|record| record.entry().id)
                 .collect(),

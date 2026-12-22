@@ -61,7 +61,7 @@ fn insert(local: &server::Local, records: impl Iterator<Item = Value>) {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Mode {
     Keyword,
-    Hybrid,
+    Semantic,
 }
 
 fn recall(
@@ -93,7 +93,7 @@ fn recall(
         .env("SHIGAWIRE_USERNAME", "writer")
         .env("SHIGAWIRE_PASSWORD_FILE", &local.file);
     if mode == Mode::Keyword {
-        cmd.arg("--keyword-only");
+        cmd.arg("--keyword");
     }
     let start = Instant::now();
     let out = cmd.output().unwrap();
@@ -105,7 +105,10 @@ fn recall(
         fs::read_to_string(usage).unwrap()
     );
     let rows: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
-    assert!(rows.len() <= 10);
+    match mode {
+        Mode::Keyword => assert!(rows.len() <= 10),
+        Mode::Semantic => assert_eq!(rows.len(), 10),
+    }
     rows.into_iter()
         .map(|r| r["id"].as_str().unwrap().to_owned())
         .collect()
@@ -115,7 +118,7 @@ fn check_cache(cache: &Path, mode: Mode, eligible: usize) {
     let index = cache.join("shigawire/index.sqlite3");
     let vectors = cache.join("shigawire/vectors/cache.sqlite3");
     println!("index_bytes={}", index.metadata().unwrap().len());
-    if mode == Mode::Hybrid {
+    if mode == Mode::Semantic {
         let db = rusqlite::Connection::open_with_flags(
             &vectors,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -170,7 +173,7 @@ fn benchmark() {
     for eligible in [baseline, size] {
         println!("eligible={eligible}");
         add_jobs(baseline..eligible, &mut distractors);
-        for mode in [Mode::Keyword, Mode::Hybrid] {
+        for mode in [Mode::Keyword, Mode::Semantic] {
             let cache = root.path().join(format!("{eligible}-{mode:?}"));
             fs::DirBuilder::new().mode(0o700).create(&cache).unwrap();
             let run = |phase: &str, query: &str| {
@@ -204,7 +207,7 @@ fn benchmark() {
         add_jobs(eligible..eligible + added, &mut distractors);
         eligible += added;
         let last = eligible - 1;
-        for mode in [Mode::Keyword, Mode::Hybrid] {
+        for mode in [Mode::Keyword, Mode::Semantic] {
             let cache = root.path().join(format!("{size}-{mode:?}"));
             let ids = recall(
                 &local,
@@ -215,11 +218,14 @@ fn benchmark() {
                 &format!("Job{last}"),
             );
             let target = distractor(last, &suite.project);
-            let position = ids
-                .iter()
-                .position(|id| *id == target["id"])
-                .unwrap_or_else(|| panic!("missing Job{last} in {ids:?}"));
-            println!("Job{last} rank={}", position + 1);
+            let position = ids.iter().position(|id| *id == target["id"]);
+            if mode == Mode::Keyword {
+                assert_eq!(position, Some(0), "expected unique Job{last} in {ids:?}");
+            }
+            match position {
+                Some(i) => println!("Job{last} rank={}", i + 1),
+                None => println!("Job{last} absent from top 10"),
+            }
             for id in ids {
                 let labelled = docs
                     .iter()

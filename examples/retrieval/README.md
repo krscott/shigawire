@@ -95,13 +95,17 @@ has distinct Markdown. These short, templated distractors share words with
 the questions. Treat only the labelled answer as relevant. Ten questions
 cannot predict accuracy or latency for a real archive.
 
-For each size and mode, the first q01 builds empty application caches.
+Compare `recall --keyword` (FTS5) with default `recall` (exact semantic
+search). Each size and mode starts q01 with empty application caches.
 Then each question runs once against those warm caches, with a fresh CLI
-process every time. The OS page cache and CouchDB stay warm. Score the top
-10 as returned, counting distractor positions. The harness rejects warnings,
-excluded results and unexpected vector counts. Finally it adds one job,
-then another 1,000, and reports the rank of the latest job for its unique
-job code in each mode.
+process every time. CouchDB keeps running and the OS page cache isn't
+flushed. Score the top 10 as returned, counting distractor positions.
+The harness rejects warnings (including keyword fallback), excluded results
+and unexpected vector counts.
+
+Finally it adds one job, then another 1,000. Each time it queries the latest
+job code. The unique literal must rank first in keyword mode. Semantic search
+can miss it, so the harness reports its rank or absence from the top 10.
 
 Wall milliseconds include GNU time, process startup, refresh, inference
 when applicable and JSON output. They exclude bulk writes and scoring.

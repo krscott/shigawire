@@ -76,3 +76,38 @@ before going offline.
 nix develop -c cargo test --locked --lib --no-run
 nix develop --offline -c cargo test --locked --offline --lib offline_minilm -- --ignored
 ```
+
+## Packaged CLI at scale
+
+Run explicitly on Linux from the repository root. Allow several minutes and
+space for temporary databases. Use `BENCH_SIZE=100` for a smoke test.
+
+```sh
+nix build
+nix develop .#couchdb -c env SHIGAWIRE_CLI="$PWD/result/bin/shigawire" BENCH_SIZE=100000 \
+  cargo test --locked --example retrieval scale::benchmark -- --ignored --nocapture
+```
+
+The harness starts a private loopback CouchDB with temporary credentials and
+loads all 20 fixture records (16 eligible). It then adds deterministic theatre
+jobs in the selected project to reach the requested **eligible** count. Each
+has distinct Markdown. These short, templated distractors share words with
+the questions. Treat only the labelled answer as relevant. Ten questions
+cannot predict accuracy or latency for a real archive.
+
+Compare `recall --keyword` (FTS5) with default `recall` (exact semantic
+search). Each size and mode starts q01 with empty application caches.
+Then each question runs once against those warm caches, with a fresh CLI
+process every time. CouchDB keeps running and the OS page cache isn't
+flushed. Score the top 10 as returned, counting distractor positions.
+The harness rejects warnings (including keyword fallback), excluded results
+and unexpected vector counts.
+
+Finally it adds one job, then another 1,000. Each time it queries the latest
+job code. The unique literal must rank first in keyword mode. Semantic search
+can miss it, so the harness reports its rank or absence from the top 10.
+
+Wall milliseconds include GNU time, process startup, refresh, inference
+when applicable and JSON output. They exclude bulk writes and scoring.
+GNU time reports CLI peak RSS in KiB and CPU seconds. File sizes in bytes
+cover the published SQLite files, excluding temporary files and CouchDB.

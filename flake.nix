@@ -48,6 +48,7 @@
             pkgs.cargo
             pkgs.rustc
           ];
+          GNU_TIME = "${pkgs.time}/bin/time";
           COUCHDB = "${pkgs.couchdb3}";
         };
 

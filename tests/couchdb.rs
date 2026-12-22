@@ -4,159 +4,44 @@ use std::{
     env, fs,
     os::unix::fs::PermissionsExt,
     path::Path,
-    process::{Child, Command, Stdio},
-    thread,
-    time::{Duration, Instant},
+    process::{Command, Stdio},
 };
 
-use base64::prelude::*;
 use serde_json::{Value, json};
 use shigawire::{
     Record,
     storage::{Checkpoint, Database, Error},
 };
-use ureq::{Agent, http::StatusCode};
+use ureq::http::StatusCode;
 use uuid::Uuid;
 
 #[path = "couchdb/audit.rs"]
 mod audit;
 #[path = "couchdb/keyword.rs"]
 mod keyword;
-
-struct Server(Child);
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-fn start(dir: &Path, admin: &str, agent: &Agent, auth: &str) -> (Server, String) {
-    let couch = env::var("COUCHDB").expect("run in the couchdb development shell");
-    let state = dir.display();
-    let ini = dir.join("local.ini");
-    fs::write(
-        &ini,
-        format!(
-            "[couchdb]
-single_node = true
-database_dir = {state}
-view_index_dir = {state}
-uri_file = {state}/uri
-[smoosh]
-state_dir = {state}
-[cluster]
-n = 1
-[chttpd]
-bind_address = 127.0.0.1
-port = 0
-require_valid_user = true
-[chttpd_auth]
-secret = {}
-[admins]
-admin = {admin}
-",
-            Uuid::new_v4()
-        ),
-    )
-    .unwrap();
-    // Run without Erlang distribution or a shared port mapper.
-    let args = dir.join("vm.args");
-    fs::write(&args, "+Bd -noinput +S 2\n").unwrap();
-    let mut server = Server(
-        Command::new(format!("{couch}/bin/couchdb"))
-            .env("COUCHDB_ARGS_FILE", args)
-            .env(
-                "COUCHDB_INI_FILES",
-                format!("{couch}/etc/default.ini {}", ini.display()),
-            )
-            .env("HOME", dir)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
-    );
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while Instant::now() < deadline {
-        assert!(
-            server.0.try_wait().unwrap().is_none(),
-            "CouchDB exited during startup"
-        );
-        if let Ok(uri) = fs::read_to_string(dir.join("uri"))
-            && let Some(port) = uri
-                .trim()
-                .trim_end_matches('/')
-                .strip_prefix("http://127.0.0.1:")
-            && let Ok(port) = port.parse::<u16>()
-            && port != 0
-        {
-            let url = format!("http://127.0.0.1:{port}");
-            // The listener starts before single-node setup creates _users.
-            if agent
-                .head(format!("{url}/_users"))
-                .header("Authorization", auth)
-                .call()
-                .is_ok_and(|r| r.status() == StatusCode::OK)
-            {
-                return (server, url);
-            }
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    panic!("CouchDB did not make _users available on loopback");
-}
+#[path = "couchdb/server.rs"]
+mod server;
 
 #[test]
 #[ignore = "starts disposable CouchDB in the couchdb development shell"]
 fn local_storage() {
-    let dir = tempfile::Builder::new()
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir()
-        .unwrap();
-    let admin = Uuid::new_v4().to_string();
-    let auth = format!("Basic {}", BASE64_STANDARD.encode(format!("admin:{admin}")));
-    let agent: Agent = Agent::config_builder()
-        .proxy(None)
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(10)))
-        .build()
-        .into();
-    let (_server, url) = start(dir.path(), &admin, &agent, &auth);
-    let put = |path: &str, value: Value| {
-        let mut response = agent
-            .put(format!("{url}/{path}"))
-            .header("Authorization", &auth)
-            .content_type("application/json")
-            .send(value.to_string())
-            .unwrap();
-        serde_json::from_slice::<Value>(&response.body_mut().read_to_vec().unwrap()).unwrap()
-    };
-    let password = Uuid::new_v4().to_string();
-    let file = dir.path().join("password");
-    fs::write(&file, &password).unwrap();
-    put(
-        "_users/org.couchdb.user:writer",
-        json!({
-            "type":"user", "name":"writer", "roles":[], "password":password
-        }),
+    let local = server::Local::new();
+    let url = &local.url;
+    let file = &local.file;
+    let put = |path: &str, value| local.put(path, value);
+    local.database("keyword");
+    keyword::exercise(&format!("{url}/keyword"), file, put);
+    remember(&local.database("cli"), &format!("{url}/cli"), file);
+    correct(&local.database("correct"), &format!("{url}/correct"), file);
+    forget(&local.database("forget"), &format!("{url}/forget"), file);
+    audit::inspect(&local.database("audit"), &format!("{url}/audit"), file);
+    recall(
+        &local.database("recall"),
+        &format!("{url}/recall"),
+        file,
+        put,
     );
-    let database = |name: &str| {
-        put(name, json!({}));
-        put(
-            &format!("{name}/_security"),
-            json!({"members":{"names":["writer"]}}),
-        );
-        Database::new(&format!("{url}/{name}"), "writer", &file).unwrap()
-    };
-    database("keyword");
-    keyword::exercise(&format!("{url}/keyword"), &file, put);
-    remember(&database("cli"), &format!("{url}/cli"), &file);
-    correct(&database("correct"), &format!("{url}/correct"), &file);
-    forget(&database("forget"), &format!("{url}/forget"), &file);
-    audit::inspect(&database("audit"), &format!("{url}/audit"), &file);
-    recall(&database("recall"), &format!("{url}/recall"), &file, put);
-    let db = database("notes");
+    let db = local.database("notes");
     let records: Vec<Record> =
         serde_json::from_str(include_str!("../src/fixtures/v1.json")).unwrap();
     let [first, second, third, fourth, fifth] = records.as_slice() else {
@@ -193,7 +78,7 @@ fn local_storage() {
     db.create(&large).unwrap();
     db.create(&large).unwrap();
 
-    let feed = database("feed");
+    let feed = local.database("feed");
     let limit = 2.try_into().unwrap();
     let mut delivered = Vec::new();
     let next = |checkpoint: &Checkpoint, out: &mut Vec<Record>| {
@@ -248,14 +133,14 @@ fn local_storage() {
         Err(Error::InvalidDocument)
     ));
 
-    let foreign = database("foreign");
+    let foreign = local.database("foreign");
     put("foreign/unrecognized", json!({"record":first}));
     assert!(matches!(
         poll_invalid(&foreign, &Checkpoint::default()),
         Err(Error::InvalidDocument)
     ));
 
-    let deleted = database("deleted");
+    let deleted = local.database("deleted");
     let deleted_path = format!("deleted/{}", fourth.entry().id.0);
     let rev = put(&deleted_path, json!({"record":fourth}))["rev"].clone();
     put(&deleted_path, json!({"_rev":rev,"_deleted":true}));
@@ -265,7 +150,7 @@ fn local_storage() {
         Err(Error::Conflict)
     ));
 
-    let conflicts = database("conflicts");
+    let conflicts = local.database("conflicts");
     for (rev, deleted) in [("1-aaaa", false), ("1-bbbb", true)] {
         put(
             &format!("conflicts/{}?new_edits=false", id.0),
@@ -285,7 +170,7 @@ fn local_storage() {
     }
     assert!(matches!(db.read(fifth.entry().id), Err(Error::Conflict)));
 
-    let missing = Database::new(&format!("{url}/absent"), "writer", &file).unwrap();
+    let missing = Database::new(&format!("{url}/absent"), "writer", file).unwrap();
     assert!(matches!(
         poll_invalid(&missing, &resumed),
         Err(Error::Http(StatusCode::NOT_FOUND))
@@ -294,8 +179,8 @@ fn local_storage() {
         missing.read(id),
         Err(Error::Http(StatusCode::NOT_FOUND))
     ));
-    fs::write(&file, Uuid::new_v4().to_string()).unwrap();
-    let wrong = Database::new(&format!("{url}/notes"), "writer", &file).unwrap();
+    fs::write(file, Uuid::new_v4().to_string()).unwrap();
+    let wrong = Database::new(&format!("{url}/notes"), "writer", file).unwrap();
     assert!(matches!(wrong.read(id), Err(Error::AccessDenied)));
     assert!(matches!(
         poll_invalid(&wrong, &resumed),

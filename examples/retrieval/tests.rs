@@ -71,3 +71,13 @@ fn reject_unknown_and_duplicate_keys() {
         assert!(score(input).unwrap_err().contains(reason));
     }
 }
+
+#[test]
+fn distractors_take_rank_slots_and_still_must_be_unique() {
+    let ids = BTreeSet::from(["job".to_owned()]);
+    let result = score_with(vec![ranking("q01", &["job", "d01", "d14"])], &ids).unwrap();
+    assert_eq!((result.hit1, result.hit3, result.mrr), (0., 0.1, 0.05));
+    assert_eq!(result.violations, ["q01 rank 3: d14 (other project)"]);
+    assert!(score_with(vec![ranking("q01", &["job", "job"])], &ids).is_err());
+    assert!(score_with(vec![ranking("q01", &["unknown"])], &ids).is_err());
+}

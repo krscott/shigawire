@@ -11,6 +11,41 @@ nix run . -- --version  # Print the package version
 nix build               # Build ./result/bin/shigawire
 ```
 
+## Home Manager
+
+With `shigawire` in scope as a flake input, import its optional module in
+your Home Manager configuration. Enabling it installs `shigawire` with the
+default CPU model. The installed command overrides the three connection
+variables. To use another database via environment variables, run the
+package directly with `nix run`.
+
+```nix
+{
+  imports = [ shigawire.homeManagerModules.default ];
+  programs.shigawire = {
+    enable = true;
+    url = "http://127.0.0.1:5984/memories";
+    username = "writer";
+    passwordFile = "/run/secrets/shigawire";
+  };
+}
+```
+
+Use an existing database and a database-scoped account. Supply the absolute
+path as a quoted string. The CLI reads the private, single-line password
+at runtime. Keep the password out of Nix.
+
+With Home Manager on NixOS and an existing Heighliner Database Client named
+`notes` for this user, take `osConfig` as a Home Manager module argument
+and replace the three connection settings with
+
+```nix
+inherit (osConfig.services.heighliner.databases.clients.notes) url username passwordFile;
+```
+
+Use a trusted host. If CouchDB goes down, another local process can claim
+its loopback port and receive the password.
+
 ## Remember
 
 Use an existing local database and a database-scoped account. Set these
@@ -271,8 +306,8 @@ just check
 ```
 
 `just check` checks formatting, runs Clippy, ShellCheck and Cargo tests, then
-builds and smoke-tests the Nix package. Formatting and shell checks cover
-tracked files, so stage new files to include them.
+builds and checks the Nix package and Home Manager module. Formatting and
+shell checks cover tracked files, so stage new files to include them.
 
 Run the storage and CLI integration test separately with Git on `PATH`.
 It starts a disposable, loopback-only CouchDB server and creates temporary

@@ -137,21 +137,24 @@ pub(super) fn exercise(url: &str, file: &Path, put: impl Fn(&str, Value) -> Valu
     assert_eq!(hits[0]["id"], distractor);
     assert_eq!(first(question), accessible);
 
-    let no_tokens = run(&["recall", "\u{200b}", "--json"]);
+    // FTS5 indexes this private-use character, but MiniLM strips it.
+    let marker = "\u{e000}";
+    let skipped = success(&["remember", "--machine", "test", marker]);
+    let no_tokens = run(&["recall", marker, "--json"]);
     assert!(no_tokens.status.success());
-    assert_eq!(
-        serde_json::from_slice::<Value>(&no_tokens.stdout).unwrap(),
-        json!([])
-    );
+    let hits: Vec<Value> = serde_json::from_slice(&no_tokens.stdout).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["id"], skipped);
     assert!(String::from_utf8_lossy(&no_tokens.stderr).contains("query has no MiniLM tokens"));
 
-    // A tokenless memory must not displace usable semantic hits.
-    success(&["remember", "--machine", "test", "\u{200b}"]);
-    let partial = run(&["recall", question, "--json"]);
+    let mixed = format!("{question} {marker}");
+    assert!(success(&["recall", "--keyword", &mixed, "--json"]).contains(&skipped));
+    let partial = run(&["recall", &mixed, "--json"]);
     assert!(partial.status.success());
     let hits: Vec<Value> = serde_json::from_slice(&partial.stdout).unwrap();
     assert_eq!(hits.len(), 3);
     assert_eq!(hits[0]["id"], accessible);
+    assert!(hits.iter().all(|hit| hit["id"] != skipped));
     let warning = String::from_utf8(partial.stderr).unwrap();
     assert!(warning.contains("skipped 1"));
     assert!(!warning.contains(question));

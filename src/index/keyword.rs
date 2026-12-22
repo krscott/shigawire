@@ -7,6 +7,7 @@ use super::{Error, MAX_LIMIT, Mode, Snapshot, update, vectors};
 use crate::{Operation, Record, RecordId, embedding::MiniLm, project::Recall, storage::Database};
 
 fn validate(query: &str, limit: u32) -> Result<(), Error> {
+    // Bound FTS phrase expansion even when a semantic query falls back to keywords.
     if query.trim().is_empty() || query.chars().count() > 128 || query.contains('\0') {
         return Err(Error::InvalidQuery);
     }
@@ -57,10 +58,14 @@ pub fn recall(
                 .collect(),
             skipped: Ok(ranking.skipped),
         }),
-        Err(error) => Ok(RecallResult {
-            records: keyword(db, selection, query, limit)?,
-            skipped: Err(error),
-        }),
+        Err(error) => {
+            // Release the snapshot before keyword search refreshes the full history.
+            drop(records);
+            Ok(RecallResult {
+                records: keyword(db, selection, query, limit)?,
+                skipped: Err(error),
+            })
+        }
     }
 }
 

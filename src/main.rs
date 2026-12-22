@@ -17,8 +17,15 @@ mod recall;
 
 /// Shigawire is an offline-first personal knowledge base.
 #[derive(Parser)]
-#[command(version)]
+#[command(version, args_conflicts_with_subcommands = true)]
+#[group(multiple = false)]
 struct Cli {
+    /// Print the remember skill instructions and exit.
+    #[arg(long)]
+    skill_remember: bool,
+    /// Print the recall skill instructions and exit.
+    #[arg(long)]
+    skill_recall: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -314,9 +321,9 @@ fn save(db: Database, record: Record, json: bool) -> Result<(), Failure> {
     })
 }
 
-fn run() -> Result<(), Failure> {
-    let output = match Cli::try_parse().map(|cli| cli.command) {
-        Ok(Some(Command::Remember { project, input })) => {
+fn run_command(command: Command) -> Result<(), Failure> {
+    match command {
+        Command::Remember { project, input } => {
             let scope = if project.is_empty() {
                 Scope::Global
             } else {
@@ -324,15 +331,15 @@ fn run() -> Result<(), Failure> {
             };
             let json = input.capture.json;
             let record = input.read()?.record(scope, BTreeSet::new())?;
-            return save(database().map_err(Failure::Rejected)?, record, json);
+            save(database().map_err(Failure::Rejected)?, record, json)
         }
-        Ok(Some(Command::Correct {
+        Command::Correct {
             id,
             global,
             to_project,
             projects,
             input,
-        })) => {
+        } => {
             let parents = id
                 .iter()
                 .map(|id| memory_id(id))
@@ -351,13 +358,13 @@ fn run() -> Result<(), Failure> {
             let scope = projects
                 .correction_scope(&db, &parents, scope)
                 .map_err(Failure::Rejected)?;
-            return save(db, draft.record(scope, parents)?, json);
+            save(db, draft.record(scope, parents)?, json)
         }
-        Ok(Some(Command::Forget {
+        Command::Forget {
             id,
             capture,
             projects,
-        })) => {
+        } => {
             let memory = memory_id(&id)?;
             let json = capture.json;
             let record = Record::new(capture.parse()?.capture()?, Operation::Forget { memory })?;
@@ -365,13 +372,13 @@ fn run() -> Result<(), Failure> {
             projects
                 .check_visible(&db, memory)
                 .map_err(Failure::Rejected)?;
-            return save(db, record, json);
+            save(db, record, json)
         }
-        Ok(Some(Command::Restore {
+        Command::Restore {
             forget,
             capture,
             projects,
-        })) => {
+        } => {
             let forgets = forget
                 .iter()
                 .map(|id| record_id(id).ok_or("expected a non-nil Forget UUID"))
@@ -387,39 +394,47 @@ fn run() -> Result<(), Failure> {
             projects
                 .check_forgets(&db, &forgets)
                 .map_err(Failure::Rejected)?;
-            return save(db, record, json);
+            save(db, record, json)
         }
-        Ok(Some(Command::Forgotten(options))) => {
-            return options.forgotten().map_err(Failure::Rejected);
-        }
-        Ok(Some(Command::History { id, options })) => {
-            return options
-                .run(recall::audit::Query::History(memory_id(&id)?))
-                .map_err(Failure::Rejected);
-        }
-        Ok(Some(Command::Activity {
+        Command::Forgotten(options) => options.forgotten().map_err(Failure::Rejected),
+        Command::History { id, options } => options
+            .run(recall::audit::Query::History(memory_id(&id)?))
+            .map_err(Failure::Rejected),
+        Command::Activity {
             activity_id: filter,
             options,
-        })) => {
+        } => {
             let id = filter.as_deref().map(activity_id).transpose()?;
-            return options
+            options
                 .run(recall::audit::Query::Activity(id))
-                .map_err(Failure::Rejected);
+                .map_err(Failure::Rejected)
         }
-        Ok(Some(Command::Show { id, options })) => {
-            return options
-                .run(Some(memory_id(&id)?))
-                .map_err(Failure::Rejected);
-        }
-        Ok(Some(Command::List(options))) => return options.run(None).map_err(Failure::Rejected),
+        Command::Show { id, options } => options
+            .run(Some(memory_id(&id)?))
+            .map_err(Failure::Rejected),
+        Command::List(options) => options.run(None).map_err(Failure::Rejected),
         #[cfg(unix)]
-        Ok(Some(Command::Recall(query))) => return query.run().map_err(Failure::Rejected),
+        Command::Recall(query) => query.run().map_err(Failure::Rejected),
         #[cfg(unix)]
-        Ok(Some(Command::Reindex)) => {
-            return shigawire::index::rebuild(&database().map_err(Failure::Rejected)?)
-                .map_err(|error| Failure::Rejected(error.to_string()));
-        }
-        Ok(None) => Cli::command().print_help(),
+        Command::Reindex => shigawire::index::rebuild(&database().map_err(Failure::Rejected)?)
+            .map_err(|error| Failure::Rejected(error.to_string())),
+    }
+}
+
+fn print_skill(markdown: &[u8]) -> io::Result<()> {
+    let mut stdout = io::stdout().lock();
+    stdout.write_all(markdown)?;
+    stdout.flush()
+}
+
+fn run() -> Result<(), Failure> {
+    let output = match Cli::try_parse() {
+        Ok(cli) if cli.skill_remember => print_skill(include_bytes!("../skills/remember/SKILL.md")),
+        Ok(cli) if cli.skill_recall => print_skill(include_bytes!("../skills/recall/SKILL.md")),
+        Ok(cli) => match cli.command {
+            Some(command) => return run_command(command),
+            None => Cli::command().print_help(),
+        },
         Err(error) if error.use_stderr() => {
             use clap::error::ErrorKind;
             let hint = match error.kind() {

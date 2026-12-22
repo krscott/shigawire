@@ -11,6 +11,21 @@ nix run . -- --version  # Print the package version
 nix build               # Build ./result/bin/shigawire
 ```
 
+## Opt-in agent skills
+
+Run `shigawire --skill-remember` or `shigawire --skill-recall` to print the
+instructions without configuration or database access. Paste the output
+and explicitly ask your agent to follow it for a specific task. Tool
+approvals still apply and do not count as invoking a skill.
+
+The Nix package ships both directories in `share/shigawire/skills/` without
+registering them. If you opt into native discovery in Codex (`$remember`,
+`$recall`) or Claude Code (`/remember`, `/recall`), keep the entire skill
+directory, including `agents/openai.yaml`, where only that client scans.
+OpenCode also scans `.claude/skills` and `.agents/skills`. For shared paths,
+OpenCode, Antigravity, T3 or any client where user-only invocation is
+uncertain, skip discovery and use printed text only.
+
 ## Home Manager
 
 With `shigawire` in scope as a flake input, import its optional module in

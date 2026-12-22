@@ -18,6 +18,10 @@ let
     port != null && lib.toInt (builtins.head port) <= 65535;
 in
 {
+  # Preserve file identity across imports of the flake's module function.
+  key = ./home-manager.nix;
+  _file = ./home-manager.nix;
+
   options.programs.shigawire = {
     enable = lib.mkEnableOption "Shigawire with a local CouchDB database";
 

@@ -9,6 +9,8 @@ let
     (lib.evalModules {
       specialArgs = { inherit pkgs; };
       modules = [
+        # Shared and per-user configurations may both import the module.
+        hmModule
         hmModule
         {
           options.home.packages = lib.mkOption {
@@ -46,7 +48,7 @@ let
       wrapper = lib.head (evaluate probeModule settings);
     in
     ''
-      ${wrapper}/bin/shigawire recall 'two words' > actual
+      SHIGAWIRE_DATABASE_URL=http://127.0.0.1:5984/other ${wrapper}/bin/shigawire recall 'two words' > actual
       diff -u - actual <<'EXPECTED'
       ${settings.url}
       ${settings.username}

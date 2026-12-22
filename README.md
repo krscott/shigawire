@@ -15,7 +15,9 @@ nix build               # Build ./result/bin/shigawire
 
 With `shigawire` in scope as a flake input, import its optional module in
 your Home Manager configuration. Enabling it installs `shigawire` with the
-default CPU model and sets the three connection variables just for that command.
+default CPU model. The installed command overrides the three connection
+variables. To use another database via environment variables, run the
+package directly with `nix run`.
 
 ```nix
 {
@@ -304,8 +306,8 @@ just check
 ```
 
 `just check` checks formatting, runs Clippy, ShellCheck and Cargo tests, then
-builds and checks the Nix package and Home Manager module. Formatting and shell checks cover
-tracked files, so stage new files to include them.
+builds and checks the Nix package and Home Manager module. Formatting and
+shell checks cover tracked files, so stage new files to include them.
 
 Run the storage and CLI integration test separately with Git on `PATH`.
 It starts a disposable, loopback-only CouchDB server and creates temporary

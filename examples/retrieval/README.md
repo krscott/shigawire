@@ -52,8 +52,8 @@ The default Nix package bundles the pinned
 [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)
 model (Apache-2.0), its tokenizer and CPU ONNX Runtime in
 `result/share/shigawire/`. Nix supplies the absolute bundle path at compile
-time. Default `recall` uses this bundle. The scorer and `recall --keyword-only`
-never load it.
+time. Default `recall` ranks by cosine similarity using this bundle. The scorer
+and `recall --keyword` never load it.
 
 Call `shigawire::embedding::MiniLm::load()?` once and reuse the session.
 Pass one unprefixed query or memory to `embed`. Text that produces no tokens

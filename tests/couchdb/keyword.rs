@@ -28,7 +28,7 @@ pub(super) fn exercise(url: &str, file: &Path, put: impl Fn(&str, Value) -> Valu
     let cache = dir.path().join("shigawire/index.sqlite3");
     assert!(!cache.exists());
     let vectors = dir.path().join("shigawire/vectors");
-    assert!(success(&["recall", "--keyword-only", "reference"]).contains(&original));
+    assert!(success(&["recall", "--keyword", "reference"]).contains(&original));
     assert!(!vectors.exists());
     assert!(success(&["recall", "reference"]).contains(&original));
     assert!(vectors.join("cache.sqlite3").exists());
@@ -59,7 +59,7 @@ pub(super) fn exercise(url: &str, file: &Path, put: impl Fn(&str, Value) -> Valu
         output,
         success(&[
             "recall",
-            "--keyword-only",
+            "--keyword",
             "--project",
             key,
             "--json",
@@ -116,10 +116,7 @@ pub(super) fn exercise(url: &str, file: &Path, put: impl Fn(&str, Value) -> Valu
         "Give visitors who cannot climb stairs the brass key for the freight lift.",
     ]);
     let question = "wheelchair upstairs";
-    assert_eq!(
-        success(&["recall", question, "--keyword-only", "--json"]),
-        "[]"
-    );
+    assert_eq!(success(&["recall", question, "--keyword", "--json"]), "[]");
     let first = |query| -> Value {
         let result = success(&["recall", query, "--limit", "1", "--json"]);
         let hits: Vec<Value> = serde_json::from_str(&result).unwrap();
@@ -127,7 +124,18 @@ pub(super) fn exercise(url: &str, file: &Path, put: impl Fn(&str, Value) -> Valu
         hits[0]["id"].clone()
     };
     assert_eq!(first(question), accessible);
-    assert_eq!(first("LUX-471"), new);
+    // Only the distractor matches a keyword, but the paraphrase ranks first by meaning.
+    let distractor = success(&[
+        "remember",
+        "--machine",
+        "test",
+        "File the tax receipts upstairs with the invoices and payroll reports.",
+    ]);
+    let literal = success(&["recall", "--keyword", question, "--json"]);
+    let hits: Vec<Value> = serde_json::from_str(&literal).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["id"], distractor);
+    assert_eq!(first(question), accessible);
 
     let no_tokens = run(&["recall", "\u{200b}", "--json"]);
     assert!(no_tokens.status.success());
@@ -142,7 +150,7 @@ pub(super) fn exercise(url: &str, file: &Path, put: impl Fn(&str, Value) -> Valu
     let partial = run(&["recall", question, "--json"]);
     assert!(partial.status.success());
     let hits: Vec<Value> = serde_json::from_slice(&partial.stdout).unwrap();
-    assert_eq!(hits.len(), 2);
+    assert_eq!(hits.len(), 3);
     assert_eq!(hits[0]["id"], accessible);
     let warning = String::from_utf8(partial.stderr).unwrap();
     assert!(warning.contains("skipped 1"));
@@ -153,7 +161,7 @@ pub(super) fn exercise(url: &str, file: &Path, put: impl Fn(&str, Value) -> Valu
     let fresh = success(&["remember", "--machine", "test", "private-note ABC-702"]);
     let fallback = run(&["recall", "ABC-702", "--json"]);
     assert!(fallback.status.success());
-    let exact = success(&["recall", "ABC-702", "--keyword-only", "--json"]);
+    let exact = success(&["recall", "ABC-702", "--keyword", "--json"]);
     assert!(exact.contains(&fresh));
     assert_eq!(
         String::from_utf8(fallback.stdout).unwrap().trim_end(),
@@ -181,7 +189,11 @@ pub(super) fn exercise(url: &str, file: &Path, put: impl Fn(&str, Value) -> Valu
         &format!("keyword/{}", Uuid::new_v4()),
         json!({"record":{"version":"future"}}),
     );
-    for args in [&query[..], &["reindex"]] {
+    for args in [
+        &query[..],
+        &["recall", "--keyword", "reference"],
+        &["reindex"],
+    ] {
         let failed = run(args);
         assert!(!failed.status.success());
         assert!(failed.stdout.is_empty());

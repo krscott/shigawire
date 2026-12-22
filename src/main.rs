@@ -442,7 +442,7 @@ fn run() -> Result<(), Failure> {
                 ErrorKind::UnknownArgument => {
                     "Check options with --help. Quote the query or Markdown as one argument and put -- before text starting with a hyphen. For remember or correct, you can also pipe Markdown to stdin."
                 }
-                _ => "Check arguments with 'shigawire <command> --help'.",
+                _ => "Check arguments with 'shigawire --help' or 'shigawire <command> --help'.",
             };
             let _ = writeln!(io::stderr(), "{error}{hint}");
             std::process::exit(error.exit_code());

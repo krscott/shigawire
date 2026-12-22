@@ -6,6 +6,7 @@
 
   outputs =
     {
+      self,
       nixpkgs,
       flake-utils,
       ...
@@ -36,6 +37,10 @@
         };
 
         checks.default = package;
+        checks.home-manager = import ./tests/home-manager.nix {
+          inherit pkgs;
+          module = self.homeManagerModules.default;
+        };
 
         devShells.couchdb = pkgs.mkShell {
           inherit (package) SHIGAWIRE_MINILM;
@@ -63,5 +68,8 @@
 
         formatter = pkgs.nixfmt;
       }
-    );
+    )
+    // {
+      homeManagerModules.default = import ./home-manager.nix self.packages;
+    };
 }

@@ -6,9 +6,10 @@ disable-model-invocation: true
 
 # Remember
 
-Explicit user invocation (including requests to follow this printed skill)
-authorizes relevant captures, corrections, consolidation and logical forgetting
-without confirmation. Restore only on explicit request. Shell permissions apply.
+Even if auto-loaded, act only on explicit user invocation, including requests
+to follow this printed skill. Invocation authorizes relevant
+captures, corrections, consolidation and logical forgetting without confirmation.
+Restore only on explicit request. Tool permissions apply.
 
 Write standalone Markdown per independent fact, including conditions or expiry.
 Skip transcripts, tags, speculation and secrets. Follow repo and agent rules.

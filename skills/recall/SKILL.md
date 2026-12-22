@@ -29,9 +29,10 @@ any detected Git project. Only on request, replace that project (`--project KEY`
 add others (`--include-project KEY`) or include all (`--all-projects`). Global
 memories remain included.
 
-Refine weak hybrid matches. For literals use `--keyword-only` and verify wording.
-Terms match independently and punctuation can split tokens. Report errors and
-stderr warnings (keyword fallback, skipped memories).
+Refine the query for weak semantic matches. Use `--keyword` for literal
+identifiers and verify wording. Terms match independently and punctuation
+can split tokens. Report errors and stderr warnings (keyword fallback,
+skipped memories).
 
 ## Answer
 

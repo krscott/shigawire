@@ -227,15 +227,16 @@ as `list`. By default this includes global memories and the current Git project.
 
 ```sh
 ./result/bin/shigawire recall 'height units' --limit 5
-./result/bin/shigawire recall 'LUX-471' --include-project example.org/team/maps --json
-./result/bin/shigawire recall --keyword-only -- '--dry-run'
+./result/bin/shigawire recall --keyword 'LUX-471' --include-project example.org/team/maps --json
+./result/bin/shigawire recall --keyword -- '--dry-run'
 ```
 
-By default, recall combines SQLite FTS5 keyword search with exact cosine
-similarity from the bundled MiniLM model on the local CPU. It can return
-memories without shared words, even when the closest matches are weak.
-It never fetches sources or generates answers. Use `--keyword-only` for
-literal searches without loading the model or accessing the vector cache.
+By default, recall ranks visible, in-scope memories by exact cosine similarity
+using the bundled MiniLM model on the local CPU. Matches can share no words
+with the query. Refine the query if the closest matches are weak.
+Use `--keyword` for literal identifiers. It searches with SQLite FTS5 without
+loading the model or accessing the vector cache. Neither mode fetches sources
+or generates answers.
 
 Quote the query as one argument (up to 128 characters). For keyword search,
 any whitespace-separated term can match. Punctuation usually
@@ -244,23 +245,21 @@ FTS operators are ordinary text. Arguments may appear in process listings
 and shell history.
 
 Results show full memories as in `show`, or a JSON array with `--json`.
-The default limit is 10 (range 1–100). Each ranking contributes its top 100
-visible, in-scope memories so changing the limit only truncates the result.
-Reciprocal rank fusion adds `1 / (60 + rank)` per ranking where the ID occurs,
-starting at rank 1. All ties break by ascending ID. Keyword relevance (BM25)
-uses word statistics across all visible projects.
+The default limit is 10 (range 1–100). Ties break by ascending ID.
+Keyword relevance (BM25) uses word statistics across all visible projects.
 
 The first search can take longer while MiniLM embeds uncached memories.
 If model loading, inference or vector caching fails, recall warns on stderr
-and returns fresh keyword matches only. Memories with no MiniLM tokens
-remain searchable by keyword and a warning reports the skipped count.
+and returns fresh keyword matches only. Semantic search skips memories with
+no MiniLM tokens and warns with the count. Use `--keyword` to search those
+memories too.
 
 ## Local index
 
 **After replacing, restoring or purging CouchDB at the same URL, run
 `./result/bin/shigawire reindex` before recall.** This rebuilds the entire
 history and keyword index from local CouchDB. No initial setup is required.
-Hybrid recall rebuilds missing vectors on demand for the selected memories,
+Semantic recall rebuilds missing vectors on demand for the selected memories,
 reusing validated vectors for identical text. `reindex` itself needs no model.
 
 Each `recall` validates the local cache and polls local CouchDB from the saved

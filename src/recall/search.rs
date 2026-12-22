@@ -8,9 +8,9 @@ use super::{Memory, Options, json_list};
 pub struct Search {
     /// Quote up to 128 characters as one argument. Put -- before a query starting with a hyphen.
     query: String,
-    /// Skip MiniLM and its vector cache.
+    /// Use FTS5 keyword search only. Skip MiniLM and its vector cache.
     #[arg(long)]
-    keyword_only: bool,
+    keyword: bool,
     /// Maximum number of matches (1–100).
     #[arg(long, default_value_t = 10)]
     limit: u32,
@@ -22,10 +22,10 @@ impl Search {
     pub fn run(self) -> Result<(), String> {
         let selection = self.options.projects.selection()?;
         let db = crate::database()?;
-        let records = if self.keyword_only {
+        let records = if self.keyword {
             index::keyword(&db, &selection, &self.query, self.limit).map_err(|e| e.to_string())?
         } else {
-            let result = index::hybrid(&db, &selection, &self.query, self.limit)
+            let result = index::recall(&db, &selection, &self.query, self.limit)
                 .map_err(|e| e.to_string())?;
             let _ = match result.skipped {
                 Ok(0) => Ok(()),

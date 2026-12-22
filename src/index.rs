@@ -25,7 +25,7 @@ const VERSION: i32 = 3;
 const MAX_LIMIT: u32 = 100;
 
 mod keyword;
-pub use keyword::{Hybrid, hybrid, keyword};
+pub use keyword::{RecallResult, keyword, recall};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

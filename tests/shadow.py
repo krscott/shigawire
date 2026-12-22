@@ -3,6 +3,7 @@ import json
 import shlex
 
 nodes = (alpha, beta)
+database_id = "dd7d9254-577f-44a8-a71c-2b25ec016a71"
 couch = "http://127.0.0.1:15984"
 admin_password = "/var/lib/heighliner-couchdb-password/password"
 
@@ -25,7 +26,15 @@ def ids(node, args):
 
 def converged(expected):
     for node in nodes:
-        retry(lambda _: ids(node, "activity") == expected, timeout=datetime.timedelta(minutes=5))
+        def caught_up(last_try):
+            actual = ids(node, "activity")
+            if last_try:
+                assert actual == expected, (
+                    f"{node.name}: missing {expected - actual}, unexpected {actual - expected}"
+                )
+            return actual == expected
+
+        retry(caught_up, timeout=datetime.timedelta(minutes=5))
 
 
 def visible(node, expected):
@@ -58,10 +67,7 @@ with subtest("Two local Database Clients on an isolated tailnet"):
     alpha.wait_until_succeeds("tailscale ping beta", timeout=60)
     for node in nodes:
         node.wait_until_succeeds(alice("test -e ~/.config/heighliner/config.toml"), timeout=90)
-        declare(node, """
-[databases.notes]
-id = "dd7d9254-577f-44a8-a71c-2b25ec016a71"
-""")
+        declare(node, f'\n[databases.notes]\nid = "{database_id}"\n')
         node.wait_until_succeeds(alice("shigawire list"), timeout=90)
 
     original = cli(alpha, "remember 'beacon red'")
@@ -108,6 +114,7 @@ with subtest("Both corrections survive, and the late correction stays forgotten"
     operations.add(cli(beta, f"restore --forget {second}"))
     converged(operations)
     for node in nodes:
+        visible(node, {north, south, merged, shared})
         index = "~/.cache/shigawire/index.sqlite3"
         node.succeed(alice(f"mv {index} {index}.old"))
         cli(node, "reindex")
@@ -130,6 +137,8 @@ destinations = ["beta:/srv/backups"]
         f"umask 077 && RESTIC_PASSWORD_FILE=/etc/heighliner-restic restic -r /srv/backups/{source}"
         f" dump latest --tag heighliner-backup=shadow {dump} > notes.ndjson"
     ), timeout=300)
+    header = json.loads(beta.succeed(alice("head -n 1 notes.ndjson")))
+    assert header["database"] == database_id, header
     after = cli(alpha, "remember 'beacon after snapshot'")
     converged(operations | {after})
     current = documents(alpha, "notes")

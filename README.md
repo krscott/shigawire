@@ -307,6 +307,28 @@ recomputed on demand. Keep the cache directory stable during search.
 If the database is unreadable or recovery fails, stop vector searches and
 move the `vectors` directory aside privately. The next search recreates it.
 
+## Recovery with Heighliner
+
+For a mistaken Forget, use [`forgotten` and `restore`](#forget-and-restore).
+For lost data, check each replica's `activity --all-projects --json` against
+saved operation IDs. A disconnected writer can have records that never
+reached the backed-up Node. Replication alone keeps no independent snapshot.
+
+Include the local Database name in the Heighliner Backup's `databases`.
+Keep the restic password available separately. Follow Heighliner's
+[restore procedure](https://github.com/krscott/heighliner#restoring-a-database)
+to extract the snapshot's NDJSON dump privately and load it with
+`heighliner db restore`. Compare the Database UUID, document IDs, revisions
+and records, including corrections, Forgets and Restores. A dump can span
+multiple writes and contains forgotten text.
+
+The new database is for administrator inspection only. Keep it isolated.
+Do not grant it a Database Client or point Shigawire at it. Neither tool
+promotes it. After a separately planned replacement at the same URL,
+**run `shigawire reindex` on every affected client before recall**.
+The old checkpoint can leave stale results. Check `list --all-projects`,
+`forgotten --all-projects` and recall against the expected history.
+
 ## Development
 
 Enter the Rust development shell with `nix develop`.
@@ -330,6 +352,23 @@ credentials, data and a Git repository.
 ```sh
 nix develop .#couchdb -c cargo test --locked --test couchdb -- --ignored
 ```
+
+### Shadow fleet acceptance test
+
+On x86-64 Linux with local KVM, run this separately from `just check`.
+
+```sh
+nix build --builders '' --no-link -L -f tests/shadow.nix
+```
+
+The test extends Heighliner's pinned NixOS fleet with packaged Shigawire.
+Three disposable guests run Headscale and two Nodes with synthetic data
+and test credentials. It disconnects one Node, checks both sides' writes,
+then checks replication, conflict resolution, forgetting, recall, reindex
+and an isolated restore from a restic snapshot. The test driver tears down
+the guests on exit. Add `--rebuild` to rerun a cached success.
+
+### Development tools
 
 Run `just install-hooks` to format fully staged files on commit. The hook
 leaves partially staged files alone.
